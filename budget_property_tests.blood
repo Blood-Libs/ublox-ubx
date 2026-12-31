@@ -1,0 +1,383 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs across every UBX read
+/// and slice-write path (`fletcher8`, `UbxFrameIter` strict & resync, all 25
+/// typed packet views including `NavPvt`, `NavSat` + `NavSatItemIter`,
+/// `RxmRawx` + `RxmRawxMeasIter`, `MonVer` + `MonVerExtIter`, `scan_ubx_summary`,
+/// and `SliceUbxWriter`), plus `std.Tape` property tests and zero-trap fuzzing.
+namespace ublox_ubx
+
+// ---------------------------------------------------------------------------
+// 1. `@budget(max_heap_allocs: 0)` Zero-Allocation Proofs
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_write_full_gnss_burst(mut out: [u8]) -> u64 fails { UbxError } {
+    let w: SliceUbxWriter = SliceUbxWriter.new()
+    let sats: [NavSatItemSpec; 4] = [
+        NavSatItemSpec { gnss_id: 0u8, sv_id: 3u8, cno: 45u8, elev: 52i8, azim: 110i16, pr_res: -8i16, flags: 0x0002_095Fu32 },
+        NavSatItemSpec { gnss_id: 2u8, sv_id: 11u8, cno: 41u8, elev: 37i8, azim: 245i16, pr_res: 12i16, flags: 0x0002_091Fu32 },
+        NavSatItemSpec { gnss_id: 3u8, sv_id: 21u8, cno: 38u8, elev: 24i8, azim: 310i16, pr_res: -3i16, flags: 0x0000_011Cu32 },
+        NavSatItemSpec { gnss_id: 6u8, sv_id: 18u8, cno: 43u8, elev: 68i8, azim: 42i16, pr_res: 4i16, flags: 0x0002_095Fu32 },
+    ]
+    let meas: [RxmRawxMeasSpec; 3] = [
+        RxmRawxMeasSpec {
+            pr_mes_bits: std.f64.to_bits(21_123_456.25f64),
+            cp_mes_bits: std.f64.to_bits(111_000_123.5f64),
+            do_mes_bits: std.f32.to_bits(-512.25f32),
+            gnss_id: 0u8,
+            sv_id: 3u8,
+            lock_time_ms: 12_000u16,
+            cno: 45u8,
+        },
+        RxmRawxMeasSpec {
+            pr_mes_bits: std.f64.to_bits(22_654_321.75f64),
+            cp_mes_bits: std.f64.to_bits(119_555_666.25f64),
+            do_mes_bits: std.f32.to_bits(1_024.75f32),
+            gnss_id: 2u8,
+            sv_id: 11u8,
+            lock_time_ms: 8_500u16,
+            cno: 41u8,
+        },
+        RxmRawxMeasSpec {
+            pr_mes_bits: std.f64.to_bits(23_111_222.5f64),
+            cp_mes_bits: std.f64.to_bits(121_777_888.125f64),
+            do_mes_bits: std.f32.to_bits(220.5f32),
+            gnss_id: 6u8,
+            sv_id: 18u8,
+            lock_time_ms: 22_000u16,
+            cno: 43u8,
+        },
+    ]
+    let exts: [[u8]; 3] = [b"FWVER=HPG 1.32", b"PROTVER=27.31", b"MOD=ZED-F9P"]
+
+    w.write_nav_pos_ecef(mut out, NavPosEcefSpec { itow: 100_000u32, ecef_x_cm: 407_000_000i32 })?
+    w.write_nav_pos_llh(mut out, NavPosLlhSpec { itow: 100_000u32, lon_raw: -466_333_094i32, lat_raw: -235_505_199i32 })?
+    w.write_nav_status(mut out, NavStatusSpec { itow: 100_000u32, fix_type_raw: 3u8, flags_raw: 0x0Fu8 })?
+    w.write_nav_dop(mut out, NavDopSpec { itow: 100_000u32 })?
+    w.write_nav_sol(mut out, NavSolSpec { itow: 100_000u32, num_sv: 20u8 })?
+    w.write_nav_pvt(mut out, NavPvtSpec { itow: 100_000u32, fix_type_raw: 3u8, flags_raw: 0x83u8, num_satellites: 22u8 })?
+    w.write_nav_vel_ecef(mut out, NavVelEcefSpec { itow: 100_000u32, ecef_vx_cms: 120i32 })?
+    w.write_nav_vel_ned(mut out, NavVelNedSpec { itow: 100_000u32, vel_north_cms: 420i32 })?
+    w.write_nav_hp_pos_ecef(mut out, NavHpPosEcefSpec { itow: 100_000u32, ecef_x_hp_01mm: -12i8 })?
+    w.write_nav_hp_pos_llh(mut out, NavHpPosLlhSpec { itow: 100_000u32, lon_hp_raw: 33i8 })?
+    w.write_nav_time_gps(mut out, NavTimeGpsSpec { itow: 100_000u32, week: 2350i16 })?
+    w.write_nav_time_utc(mut out, NavTimeUtcSpec { itow: 100_000u32, year: 2026u16 })?
+    w.write_nav_clock(mut out, NavClockSpec { itow: 100_000u32, clk_bias_ns: -1200i32 })?
+    w.write_nav_sat(mut out, 100_000u32, 1u8, sats)?
+    w.write_nav_rel_pos_ned_v0(mut out, NavRelPosNedV0Spec { itow: 100_000u32, rel_pos_n_cm: 500i32 })?
+    w.write_nav_rel_pos_ned_v1(mut out, NavRelPosNedV1Spec { itow: 100_000u32, rel_pos_length_cm: 1200i32 })?
+    w.write_rxm_rawx(mut out, RxmRawxHeaderSpec { rcv_tow_bits: std.f64.to_bits(100.0f64) }, meas)?
+    w.write_rxm_rtcm(mut out, RxmRtcmSpec { ref_station: 1005u16, msg_type: 1077u16 })?
+    w.write_ack_ack(mut out, CLASS_CFG, MSG_CFG_RATE)?
+    w.write_ack_nak(mut out, CLASS_CFG, MSG_CFG_MSG)?
+    w.write_cfg_rate(mut out, CfgRateSpec { meas_rate_ms: 100u16 })?
+    w.write_cfg_msg_all(mut out, CLASS_NAV, MSG_NAV_PVT, [0u8, 1u8, 0u8, 1u8, 0u8, 0u8])?
+    w.write_mon_ver(mut out, b"EXT CORE 1.00 (f9p)", b"00190000", exts)?
+    w.write_mon_hw(mut out, MonHwSpec { noise_per_ms: 91u16 })?
+    w.write_tim_tp(mut out, TimTpSpec { tow_ms: 100_000u32 })?
+    w.write_tim_tm2(mut out, TimTm2Spec { count: 7u16 })?
+    w.written_len()
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_decode_all_packets(stream: [u8]) -> (u64, u64) fails { UbxError } {
+    let it: UbxFrameIter = UbxFrameIter.strict(stream)
+    let frames: u64 = 0u64
+    let acc: u64 = 0u64
+    loop {
+        let .Some(frame) = it.next()? else { break }
+        frames += 1u64
+        let (ca, cb): (u8, u8) = fletcher8(frame.raw[2u64..frame.raw.len() - 2u64])
+        acc += ca.to_u64() + cb.to_u64()
+        match frame.decode()? {
+            .NavPosEcef(p) => { acc += p.itow().to_u64() + p.ecef_x_cm().to_u64() }
+            .NavPosLlh(p) => { acc += p.lon_raw().to_u64() + p.lat_raw().to_u64() }
+            .NavStatus(p) => { acc += p.ttff_ms().to_u64() + p.flags_raw().to_u64() }
+            .NavDop(p) => { acc += p.gdop_raw().to_u64() + p.pdop_raw().to_u64() }
+            .NavSol(p) => { acc += p.num_sv().to_u64() + p.week().to_u64() }
+            .NavPvt(p) => { acc += p.year().to_u64() + p.num_satellites().to_u64() + p.flags_raw().to_u64() }
+            .NavVelEcef(p) => { acc += p.ecef_vx_cms().to_u64() }
+            .NavVelNed(p) => { acc += p.vel_north_cms().to_u64() }
+            .NavHpPosEcef(p) => { acc += p.ecef_x_hp_01mm().to_u64() }
+            .NavHpPosLlh(p) => { acc += p.lon_hp_raw().to_u64() }
+            .NavTimeGps(p) => { acc += p.week().to_u64() + p.leap_s().to_u64() }
+            .NavTimeUtc(p) => { acc += p.year().to_u64() + p.valid_raw().to_u64() }
+            .NavClock(p) => { acc += p.clk_bias_ns().to_u64() }
+            .NavSat(s) => {
+                let sit: NavSatItemIter = s.svs()
+                loop {
+                    let .Some(sv) = sit.next() else { break }
+                    acc += sv.sv_id().to_u64() + sv.cno().to_u64() + sv.flags_raw().to_u64()
+                }
+            }
+            .NavRelPosNed(r) => { acc += r.rel_pos_n_cm().to_u64() + r.flags_raw().to_u64() }
+            .RxmRawx(r) => {
+                acc += r.rcv_tow_bits() + r.week().to_u64()
+                let mit: RxmRawxMeasIter = r.measurements()
+                loop {
+                    let .Some(m) = mit.next() else { break }
+                    acc += m.pr_mes_bits() + m.cp_mes_bits() + m.do_mes_bits().to_u64()
+                }
+            }
+            .RxmRtcm(r) => { acc += r.msg_type().to_u64() }
+            .AckAck(a) => { acc += a.ack_class().to_u64() + a.ack_id().to_u64() }
+            .AckNak(n) => { acc += n.nak_class().to_u64() + n.nak_id().to_u64() }
+            .CfgRate(c) => { acc += c.meas_rate_ms().to_u64() }
+            .CfgMsg(m) => { acc += m.msg_class().to_u64() + m.msg_id().to_u64() }
+            .MonVer(mv) => {
+                acc += mv.sw_version_bytes().len() + mv.hw_version_bytes().len()
+                let eit: MonVerExtIter = mv.extensions()
+                loop {
+                    let .Some(e) = eit.next() else { break }
+                    acc += e.len()
+                }
+            }
+            .MonHw(hw) => { acc += hw.noise_per_ms().to_u64() + hw.vp().len() }
+            .TimTp(tp) => { acc += tp.tow_ms().to_u64() }
+            .TimTm2(tm) => { acc += tm.count().to_u64() }
+            .Unknown(u) => { acc += u.payload.len() }
+        }
+    }
+    (frames, acc)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_resync_and_summary(stream: [u8]) -> (u64, u64, u64) {
+    let sum: UbxSummary = scan_ubx_summary(stream)
+    (sum.total_frames, sum.nav_sat_svs_total, sum.rxm_rawx_meas_total)
+}
+
+test "budget_zero_alloc_slice_writer_and_full_26_packet_decode" {
+    let buf: [u8; 2048] = [0u8; 2048]
+    let written: u64 = zero_alloc_write_full_gnss_burst(mut buf)?
+    assert written > 700u64 && written <= 2048u64
+
+    let (frames, acc): (u64, u64) = zero_alloc_decode_all_packets(buf[0u64..written])?
+    assert frames == 26u64 && acc != 0u64
+
+    let (tot, svs, meas): (u64, u64, u64) = zero_alloc_resync_and_summary(buf[0u64..written])
+    assert tot == 26u64 && svs == 4u64 && meas == 3u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_resync_over_mixed_nmea(mixed: [u8]) -> (u64, u64, u64) fails { UbxError } {
+    let it: UbxFrameIter = UbxFrameIter.resync(mixed)
+    let count: u64 = 0u64
+    loop {
+        let .Some(_) = it.next()? else { break }
+        count += 1u64
+    }
+    (count, it.skipped_bytes(), it.checksum_errors())
+}
+
+test "budget_zero_alloc_resync_with_interleaved_nmea" {
+    let mixed: std.bytes.Bytes = std.bytes.Bytes.new()
+    mixed.push_str("$$GPGGA,092750.000,5321.6802,N,00630.3372,W,1,8,1.03,61.7,M,55.2,M,,*76\r\n")
+    mixed.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x00u8, 0x00u8])
+    mixed.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x38u8])
+    mixed.push_str("$$GPRMC,092751.000,A,5321.6802,N,00630.3372,W,0.06,31.66,280511,,,A*45\r\n")
+    mixed.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x04u8, 0x05u8, 0x11u8, 0x38u8])
+
+    let (count, skipped, bad_ck): (u64, u64, u64) = zero_alloc_resync_over_mixed_nmea(mixed.view_of())?
+    assert count == 2u64 && skipped > 120u64 && bad_ck == 1u64
+}
+
+// ---------------------------------------------------------------------------
+// 2. Property Tests (`std.Tape`)
+// ---------------------------------------------------------------------------
+
+test "property_fletcher8_split_invariance" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..40u64 {
+        let len: u64 = t.pick(128u64)
+        let data: Vec<u8> = Vec.with_capacity<u8>(len)
+        for _ in 0u64..len {
+            data.push(t.pick(256u64).to_u8())
+        }
+        let sl: [u8] = data.view_of()
+        let full: (u8, u8) = fletcher8(sl)
+        let split: u64 = t.pick(len + 1u64)
+        let h: Fletcher8Hasher = Fletcher8Hasher.new()
+        h.update(sl[0u64..split])
+        h.update(sl[split..len])
+        assert h.finish() == full
+    }
+}
+
+test "property_raw_frame_roundtrip_and_single_bit_flip_detected" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..40u64 {
+        let cls: u8 = t.pick(256u64).to_u8()
+        let id: u8 = t.pick(256u64).to_u8()
+        let plen: u64 = t.pick(96u64)
+        let payload: Vec<u8> = Vec.with_capacity<u8>(plen)
+        for _ in 0u64..plen {
+            payload.push(t.pick(256u64).to_u8())
+        }
+        let w: UbxWriter = UbxWriter.new()
+        w.write_raw_frame(cls, id, payload.view_of())?
+        let raw: Vec<u8> = w.into_vec()
+        let frame: UbxFrameView = UbxFrameView.parse_exact(raw.view_of())?
+        assert frame.msg_class == cls && frame.msg_id == id && frame.payload == payload.view_of()
+
+        // Flip 1 bit anywhere in class/id/len/payload/checksum -> must fail checksum or framing
+        let mut_raw: Vec<u8> = raw.clone()
+        let flip_pos: u64 = 2u64 + t.pick(mut_raw.len() - 2u64)
+        let bit_mask: u8 = (1u8 << t.pick(8u64).to_u8())
+        mut_raw[flip_pos] = mut_raw[flip_pos] ^ bit_mask
+        let res: Result<UbxFrameView, UbxError> = try { UbxFrameView.parse_exact(mut_raw.view_of())? }
+        assert res.is_err()
+    }
+}
+
+test "property_nav_pvt_and_nav_sat_roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..24u64 {
+        let itow: u32 = t.pick(604_800_000u64).to_u32()
+        let lon: i32 = (t.pick(3_600_000_000u64).to_i64() - 1_800_000_000i64).to_i32()
+        let lat: i32 = (t.pick(1_800_000_000u64).to_i64() - 900_000_000i64).to_i32()
+        let h_msl: i32 = (t.pick(20_000_000u64).to_i64() - 500_000i64).to_i32()
+        let n_sv: u64 = 1u64 + t.pick(16u64)
+
+        let w: UbxWriter = UbxWriter.new()
+        w.write_nav_pvt(NavPvtSpec {
+            itow,
+            year: (2020u64 + t.pick(15u64)).to_u16(),
+            month: (1u64 + t.pick(12u64)).to_u8(),
+            day: (1u64 + t.pick(28u64)).to_u8(),
+            lon_raw: lon,
+            lat_raw: lat,
+            height_msl_mm: h_msl,
+            num_satellites: n_sv.to_u8(),
+        })?
+
+        let svs: Vec<NavSatItemSpec> = Vec.with_capacity<NavSatItemSpec>(n_sv)
+        let k: u64 = 0u64
+        while k < n_sv {
+            svs.push(NavSatItemSpec {
+                gnss_id: t.pick(7u64).to_u8(),
+                sv_id: (1u64 + t.pick(32u64)).to_u8(),
+                cno: t.pick(55u64).to_u8(),
+                elev: (t.pick(181u64).to_i64() - 90i64).to_i8(),
+                azim: t.pick(360u64).to_i16(),
+                pr_res: (t.pick(2000u64).to_i64() - 1000i64).to_i16(),
+                flags: t.pick(0x0080_0000u64).to_u32(),
+            })
+            k += 1u64
+        }
+        w.write_nav_sat(itow, 1u8, svs.view_of())?
+
+        let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+        let .Some(f1) = it.next()? else { assert false; return }
+        let .Some(f2) = it.next()? else { assert false; return }
+        assert it.next()?.is_none()
+
+        match f1.decode()? {
+            .NavPvt(p) => {
+                assert p.itow() == itow && p.lon_raw() == lon && p.lat_raw() == lat
+                assert p.height_msl_mm() == h_msl && p.num_satellites() == n_sv.to_u8()
+            }
+            _ => { assert false }
+        }
+        match f2.decode()? {
+            .NavSat(s) => {
+                assert s.itow() == itow && s.sv_count() == n_sv
+                let si: NavSatItemIter = s.svs()
+                let idx: u64 = 0u64
+                loop {
+                    let .Some(item) = si.next() else { break }
+                    assert item.sv_id() == svs[idx].sv_id && item.cno() == svs[idx].cno
+                    assert item.elev() == svs[idx].elev && item.azim() == svs[idx].azim
+                    idx += 1u64
+                }
+                assert idx == n_sv
+            }
+            _ => { assert false }
+        }
+    }
+}
+
+test "property_resync_recovers_all_valid_frames_between_noise" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..20u64 {
+        let count: u64 = 1u64 + t.pick(6u64)
+        let stream: std.bytes.Bytes = std.bytes.Bytes.new()
+        let w: UbxWriter = UbxWriter.new()
+        let i: u64 = 0u64
+        while i < count {
+            // Noise bytes with 0xB5 avoided so we don't accidentally synthesize another valid UBX frame
+            let nlen: u64 = t.pick(24u64)
+            for _ in 0u64..nlen {
+                let b: u8 = t.pick(255u64).to_u8()
+                stream.push_byte(if b == UBX_SYNC_1 { 0x24u8 } else { b })
+            }
+            w.clear()
+            w.write_ack_ack(CLASS_NAV, (i + 1u64).to_u8())?
+            stream.push_bytes(w.view_of())
+            i += 1u64
+        }
+        let it: UbxFrameIter = UbxFrameIter.resync(stream.view_of())
+        let seen: u64 = 0u64
+        loop {
+            let .Some(f) = it.next()? else { break }
+            match f.decode()? {
+                .AckAck(a) => {
+                    assert a.ack_class() == CLASS_NAV && a.ack_id() == (seen + 1u64).to_u8()
+                }
+                _ => { assert false }
+            }
+            seen += 1u64
+        }
+        assert seen == count
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Zero-Trap Fuzzing (`std.Tape`)
+// ---------------------------------------------------------------------------
+
+test "fuzz_zero_traps_arbitrary_random_bytes" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..64u64 {
+        let len: u64 = t.pick(256u64)
+        let buf: Vec<u8> = Vec.with_capacity<u8>(len)
+        for _ in 0u64..len {
+            buf.push(t.pick(256u64).to_u8())
+        }
+        let sl: [u8] = buf.view_of()
+        let _ = fletcher8(sl)
+        let _ = try { UbxFrameView.parse(sl)? }
+        let _ = scan_ubx_summary(sl)
+        let _ = try { scan_ubx_summary_strict(sl)? }
+        let it: UbxFrameIter = UbxFrameIter.resync(sl)
+        loop {
+            let .Some(f) = it.next()? else { break }
+            let _ = try { f.decode()? }
+        }
+    }
+}
+
+test "fuzz_zero_traps_mutated_and_truncated_gnss_burst" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let base: [u8; 2048] = [0u8; 2048]
+    let base_len: u64 = zero_alloc_write_full_gnss_burst(mut base)?
+
+    for _ in 0u64..48u64 {
+        let m: Vec<u8> = Vec.with_capacity<u8>(base_len)
+        let i: u64 = 0u64
+        while i < base_len {
+            m.push(base[i])
+            i += 1u64
+        }
+        let flips: u64 = 1u64 + t.pick(12u64)
+        for _ in 0u64..flips {
+            let pos: u64 = t.pick(base_len)
+            m[pos] = t.pick(256u64).to_u8()
+        }
+        let cut: u64 = t.pick(base_len + 1u64)
+        let sl: [u8] = m.view_of()[0u64..cut]
+        let _ = scan_ubx_summary(sl)
+        let _ = try { scan_ubx_summary_strict(sl)? }
+    }
+}

@@ -1,0 +1,233 @@
+/// Tests for UBX Fletcher-8 checksums (RFC 1145 / u-blox §32.4), single-frame
+/// parsing (`UbxFrameView.parse`, `parse_exact`, `parse_unverified`), strict
+/// mode iteration, and stream-resync recovery over mixed NMEA/RTCM/noise streams.
+namespace ublox_ubx
+
+test "fletcher8_known_ack_ack_vectors" {
+    // Upstream ublox 0.10.0 checksum test vector: class=0x05, id=0x01, len=2, payload=[0x04, 0x05]
+    let v1: [u8; 6] = [0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x04u8, 0x05u8]
+    assert fletcher8(v1) == (0x11u8, 0x38u8)
+    assert fletcher8_parts(0x05u8, 0x01u8, [0x04u8, 0x05u8]) == (0x11u8, 0x38u8)
+
+    // Upstream parser_tests.rs FULL_ACK_ACK_PACK: class=0x05, id=0x01, len=2, payload=[0x06, 0x01]
+    let v2: [u8; 6] = [0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8]
+    assert fletcher8(v2) == (0x0Fu8, 0x38u8)
+    assert fletcher8_parts(0x05u8, 0x01u8, [0x06u8, 0x01u8]) == (0x0Fu8, 0x38u8)
+}
+
+test "fletcher8_empty_payload_poll_packet" {
+    let hdr: [u8; 4] = [0x05u8, 0x00u8, 0x00u8, 0x00u8]
+    let (ca, cb): (u8, u8) = fletcher8(hdr)
+    assert ca == 0x05u8 && cb == 0x14u8
+    let empty: [u8; 0] = []
+    assert fletcher8_parts(0x05u8, 0x00u8, empty) == (0x05u8, 0x14u8)
+}
+
+test "fletcher8_streaming_hasher_matches_batch" {
+    let payload: [u8; 6] = [0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x04u8, 0x05u8]
+    let h: Fletcher8Hasher = Fletcher8Hasher.new()
+    h.update(payload[0u64..2u64])
+    h.update_byte(payload[2u64])
+    h.update(payload[3u64..6u64])
+    assert h.finish() == (0x11u8, 0x38u8)
+    assert h.finish_checksum() == UbxChecksum { ck_a: 0x11u8, ck_b: 0x38u8 }
+    assert h.verify(0x11u8, 0x38u8)
+    assert !h.verify(0x11u8, 0x39u8)
+}
+
+test "fletcher8_wrapping_overflow_on_high_bytes" {
+    let high: [u8; 8] = [0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFEu8, 0xFDu8, 0xFCu8, 0xFBu8]
+    let (ca, cb): (u8, u8) = fletcher8(high)
+    let h: Fletcher8Hasher = Fletcher8Hasher.new()
+    for i in 0u64..8u64 {
+        h.update_byte(high[i])
+    }
+    assert h.finish() == (ca, cb)
+}
+
+test "frame_parse_and_parse_exact_valid_ack" {
+    let raw: [u8; 10] = [0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x38u8]
+    let (f, consumed): (UbxFrameView, u64) = UbxFrameView.parse(raw)?
+    assert consumed == 10u64
+    assert f.msg_class == CLASS_ACK && f.msg_id == MSG_ACK_ACK
+    assert f.payload_len() == 2u16 && f.total_len() == 10u64
+    assert f.payload[0u64] == 0x06u8 && f.payload[1u64] == 0x01u8
+    assert f.ck_a == 0x0Fu8 && f.ck_b == 0x38u8
+    assert f.verify_checksum()
+
+    let exact: UbxFrameView = UbxFrameView.parse_exact(raw)?
+    assert exact.msg_class == CLASS_ACK && exact.msg_id == MSG_ACK_ACK
+}
+
+test "frame_parse_exact_rejects_trailing_bytes" {
+    let raw: [u8; 12] = [0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x38u8, 0xAAu8, 0xBBu8]
+    let (f, consumed): (UbxFrameView, u64) = UbxFrameView.parse(raw)?
+    assert consumed == 10u64 && f.payload_len() == 2u16
+    let res: Result<UbxFrameView, UbxError> = try { UbxFrameView.parse_exact(raw)? }
+    assert res.is_err()
+}
+
+test "frame_parse_rejects_bad_sync" {
+    let bad: [u8; 10] = [0xB5u8, 0x63u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x38u8]
+    let res: Result<(UbxFrameView, u64), UbxError> = try { UbxFrameView.parse(bad)? }
+    match res {
+        .Err(.BadSync { byte0, byte1 }) => {
+            assert byte0 == 0xB5u8 && byte1 == 0x63u8
+        }
+        _ => { assert false }
+    }
+}
+
+test "frame_parse_rejects_bad_checksum_with_expected_and_actual" {
+    let bad: [u8; 10] = [0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x39u8]
+    let res: Result<(UbxFrameView, u64), UbxError> = try { UbxFrameView.parse(bad)? }
+    match res {
+        .Err(.BadChecksum { expected_a, expected_b, actual_a, actual_b }) => {
+            assert expected_a == 0x0Fu8 && expected_b == 0x39u8
+            assert actual_a == 0x0Fu8 && actual_b == 0x38u8
+        }
+        _ => { assert false }
+    }
+    let (u, consumed): (UbxFrameView, u64) = UbxFrameView.parse_unverified(bad)?
+    assert consumed == 10u64 && !u.verify_checksum()
+}
+
+test "frame_parse_rejects_truncated_header_and_payload" {
+    let short_hdr: [u8; 4] = [0xB5u8, 0x62u8, 0x05u8, 0x01u8]
+    let r1: Result<(UbxFrameView, u64), UbxError> = try { UbxFrameView.parse(short_hdr)? }
+    match r1 {
+        .Err(.Truncated { needed, available }) => { assert needed == 6u64 && available == 4u64 }
+        _ => { assert false }
+    }
+
+    let short_body: [u8; 9] = [0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8]
+    let r2: Result<(UbxFrameView, u64), UbxError> = try { UbxFrameView.parse(short_body)? }
+    match r2 {
+        .Err(.Truncated { needed, available }) => { assert needed == 10u64 && available == 9u64 }
+        _ => { assert false }
+    }
+}
+
+test "frame_iter_strict_reads_back_to_back_frames_and_rejects_noise" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_ack_ack(CLASS_CFG, MSG_CFG_RATE)?
+    w.write_ack_nak(CLASS_CFG, MSG_CFG_MSG)?
+    w.write_poll_request(CLASS_MON, MSG_MON_VER)?
+    let stream: [u8] = w.view_of()
+
+    let it: UbxFrameIter = UbxFrameIter.strict(stream)
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    let .Some(f3) = it.next()? else { assert false; return }
+    assert it.next()?.is_none()
+    assert it.offset() == stream.len() && it.remaining().len() == 0u64
+    assert f1.msg_id == MSG_ACK_ACK && f2.msg_id == MSG_ACK_NAK && f3.msg_class == CLASS_MON && f3.payload_len() == 0u16
+
+    // Trailing garbage byte must fail strict iterator
+    let dirty: Vec<u8> = w.into_vec()
+    dirty.push(0x24u8) // '$'
+    let sit: UbxFrameIter = UbxFrameIter.strict(dirty.view_of())
+    let _ = sit.next()?
+    let _ = sit.next()?
+    let _ = sit.next()?
+    let tail_res: Result<Option<UbxFrameView>, UbxError> = try { sit.next()? }
+    assert tail_res.is_err()
+}
+
+test "frame_iter_resync_skips_nmea_noise_false_sync_and_bad_checksum" {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    // Interleaved NMEA GGA sentence
+    buf.push_str("$$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n")
+    // Stray 0xB5 without 0x62
+    buf.push_byte(0xB5u8)
+    buf.push_byte(0x00u8)
+    // False sync 0xB5 0x62 with corrupted checksum
+    buf.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0xFFu8, 0xFFu8])
+    // Valid ACK-ACK frame #1
+    buf.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x38u8])
+    // Interleaved NMEA RMC sentence + false sync with huge length 0x7FFF
+    buf.push_str("$$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\r\n")
+    buf.push_bytes([0xB5u8, 0x62u8, 0x01u8, 0x07u8, 0xFFu8, 0x7Fu8, 0x00u8, 0x00u8])
+    // Valid ACK-ACK frame #2
+    buf.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x04u8, 0x05u8, 0x11u8, 0x38u8])
+    // Trailing truncated fragment
+    buf.push_bytes([0xB5u8, 0x62u8, 0x01u8])
+
+    let it: UbxFrameIter = UbxFrameIter.resync(buf.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    assert it.next()?.is_none()
+
+    assert f1.payload[0u64] == 0x06u8 && f1.payload[1u64] == 0x01u8
+    assert f2.payload[0u64] == 0x04u8 && f2.payload[1u64] == 0x05u8
+    assert it.checksum_errors() == 1u64
+    assert it.skipped_bytes() > 100u64
+}
+
+test "frame_iter_resync_recovers_frame_embedded_after_false_sync_header" {
+    // A false 0xB5 0x62 followed immediately by a real valid UBX frame at offset +2
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    buf.push_bytes([0xB5u8, 0x62u8])
+    // Real ACK-ACK immediately starts here
+    buf.push_bytes([0xB5u8, 0x62u8, 0x05u8, 0x01u8, 0x02u8, 0x00u8, 0x06u8, 0x01u8, 0x0Fu8, 0x38u8])
+
+    let it: UbxFrameIter = UbxFrameIter.resync(buf.view_of())
+    let .Some(f) = it.next()? else { assert false; return }
+    assert f.msg_class == CLASS_ACK && f.msg_id == MSG_ACK_ACK
+    assert f.payload[0u64] == 0x06u8 && f.payload[1u64] == 0x01u8
+    assert it.next()?.is_none()
+}
+
+test "frame_iter_resync_with_custom_max_payload_guard" {
+    let w: UbxWriter = UbxWriter.new()
+    let big: [u8; 64] = [0x42u8; 64]
+    w.write_raw_frame(CLASS_NAV, 0x99u8, big)?
+    w.write_ack_ack(0x06u8, 0x08u8)?
+
+    // Max payload 16 skips the 64-byte frame and yields only the 2-byte ACK-ACK
+    let it: UbxFrameIter = UbxFrameIter.resync_with_max_payload(w.view_of(), 16u16)
+    let .Some(f) = it.next()? else { assert false; return }
+    assert f.msg_class == CLASS_ACK && f.msg_id == MSG_ACK_ACK
+    assert it.next()?.is_none()
+}
+
+test "frame_decode_unknown_packet_returns_unknown_and_decode_known_fails" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_raw_frame(0xF0u8, 0x0Au8, [1u8, 2u8, 3u8])?
+    let frame: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    let pkt: UbxPacketView = frame.decode()?
+    match pkt {
+        .Unknown(u) => {
+            assert u.msg_class == 0xF0u8 && u.msg_id == 0x0Au8 && u.payload_len() == 3u16
+        }
+        _ => { assert false }
+    }
+    let strict_res: Result<UbxPacketView, UbxError> = try { frame.decode_known()? }
+    match strict_res {
+        .Err(.UnknownPacket { msg_class, msg_id }) => {
+            assert msg_class == 0xF0u8 && msg_id == 0x0Au8
+        }
+        _ => { assert false }
+    }
+}
+
+test "frame_iter_resync_empty_and_all_noise_and_repeated_b5" {
+    let empty: [u8; 0] = []
+    let it0: UbxFrameIter = UbxFrameIter.resync(empty)
+    assert it0.next()?.is_none() && it0.skipped_bytes() == 0u64
+
+    let noise: [u8; 16] = [0xB5u8, 0xB5u8, 0xB5u8, 0x00u8, 0xB5u8, 0x62u8, 0x01u8, 0x02u8, 0x99u8, 0x00u8, 0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xFFu8]
+    let it1: UbxFrameIter = UbxFrameIter.resync(noise)
+    assert it1.next()?.is_none()
+    assert it1.skipped_bytes() == 16u64
+}
+
+test "frame_parse_empty_and_two_byte_sync_only_truncated" {
+    let empty: [u8; 0] = []
+    assert (try { UbxFrameView.parse(empty)? }).is_err()
+    let sync_only: [u8; 2] = [UBX_SYNC_1, UBX_SYNC_2]
+    match (try { UbxFrameView.parse(sync_only)? }) {
+        .Err(.Truncated { needed, available }) => { assert needed == 6u64 && available == 2u64 }
+        _ => { assert false }
+    }
+}

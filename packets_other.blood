@@ -1,0 +1,788 @@
+/// Zero-allocation `@derive(Copy)` views for UBX-RXM (`RxmRawx` +
+/// `RxmRawxMeasIter`, `RxmRtcm`), UBX-ACK (`AckAck`, `AckNak`), UBX-CFG
+/// (`CfgRate`, `CfgMsg`), UBX-MON (`MonVer` + `MonVerExtIter`, `MonHw`), and
+/// UBX-TIM (`TimTp`, `TimTm2`), plus the unified `UbxPacketView` dispatcher
+/// and zero-allocation `scan_ubx_summary` stream scanner.
+namespace ublox_ubx
+
+// ---------------------------------------------------------------------------
+// UBX-RXM-RAWX (0x02 0x15, 16 + N * 32 bytes) + Zero-Alloc `RxmRawxMeasIter`
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a single 32-byte GNSS raw measurement inside `UBX-RXM-RAWX`.
+@derive(Copy)
+pub struct RxmRawxMeasView {
+    priv entry: [u8],
+}
+
+@inline(always) pub fn RxmRawxMeasView.raw_bytes(v: RxmRawxMeasView) -> [u8] { v.entry }
+/// Raw IEEE-754 binary64 bits of pseudorange measurement (`m`).
+@inline(always) pub fn RxmRawxMeasView.pr_mes_bits(v: RxmRawxMeasView) -> u64 { std.bytes.load_u64_le(v.entry, 0u64) }
+/// Pseudorange measurement (`m`).
+@inline(always) pub fn RxmRawxMeasView.pr_mes(v: RxmRawxMeasView) -> f64 { read_f64_le(v.entry, 0u64) }
+/// Raw IEEE-754 binary64 bits of carrier-phase measurement (`cycles`).
+@inline(always) pub fn RxmRawxMeasView.cp_mes_bits(v: RxmRawxMeasView) -> u64 { std.bytes.load_u64_le(v.entry, 8u64) }
+/// Carrier-phase measurement (`cycles`).
+@inline(always) pub fn RxmRawxMeasView.cp_mes(v: RxmRawxMeasView) -> f64 { read_f64_le(v.entry, 8u64) }
+/// Raw IEEE-754 binary32 bits of Doppler measurement (`Hz`).
+@inline(always) pub fn RxmRawxMeasView.do_mes_bits(v: RxmRawxMeasView) -> u32 { std.bytes.load_u32_le(v.entry, 16u64) }
+/// Doppler measurement (`Hz`).
+@inline(always) pub fn RxmRawxMeasView.do_mes(v: RxmRawxMeasView) -> f32 { read_f32_le(v.entry, 16u64) }
+@inline(always) pub fn RxmRawxMeasView.gnss_id_raw(v: RxmRawxMeasView) -> u8 { v.entry[20u64] }
+@inline(always) pub fn RxmRawxMeasView.gnss_id(v: RxmRawxMeasView) -> GnssId { GnssId.from_u8(v.entry[20u64]) }
+@inline(always) pub fn RxmRawxMeasView.sv_id(v: RxmRawxMeasView) -> u8 { v.entry[21u64] }
+/// Signal identifier (u-blox 9 / F9P `sigId`; reserved in proto 23).
+@inline(always) pub fn RxmRawxMeasView.sig_id(v: RxmRawxMeasView) -> u8 { v.entry[22u64] }
+/// GLONASS frequency slot (`freqId`).
+@inline(always) pub fn RxmRawxMeasView.freq_id(v: RxmRawxMeasView) -> u8 { v.entry[23u64] }
+/// Carrier phase locktime counter (`ms`, max `64500`).
+@inline(always) pub fn RxmRawxMeasView.lock_time_ms(v: RxmRawxMeasView) -> u16 { std.bytes.load_u16_le(v.entry, 24u64) }
+/// Carrier-to-noise density ratio (`dBHz`).
+@inline(always) pub fn RxmRawxMeasView.cno(v: RxmRawxMeasView) -> u8 { v.entry[26u64] }
+@inline(always) pub fn RxmRawxMeasView.pr_stdev_raw(v: RxmRawxMeasView) -> u8 { v.entry[27u64] }
+@inline(always) pub fn RxmRawxMeasView.cp_stdev_raw(v: RxmRawxMeasView) -> u8 { v.entry[28u64] }
+@inline(always) pub fn RxmRawxMeasView.do_stdev_raw(v: RxmRawxMeasView) -> u8 { v.entry[29u64] }
+@inline(always) pub fn RxmRawxMeasView.trk_stat_raw(v: RxmRawxMeasView) -> u8 { v.entry[30u64] }
+@inline(always) pub fn RxmRawxMeasView.pr_valid(v: RxmRawxMeasView) -> bool { (v.entry[30u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn RxmRawxMeasView.cp_valid(v: RxmRawxMeasView) -> bool { (v.entry[30u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn RxmRawxMeasView.half_cyc(v: RxmRawxMeasView) -> bool { (v.entry[30u64] & 0x04u8) != 0u8 }
+@inline(always) pub fn RxmRawxMeasView.sub_half_cyc(v: RxmRawxMeasView) -> bool { (v.entry[30u64] & 0x08u8) != 0u8 }
+
+/// Zero-allocation `@derive(Copy)` iterator over 32-byte measurement blocks in `RxmRawxView`.
+@derive(Copy)
+pub struct RxmRawxMeasIter {
+    priv items: [u8],
+    priv offset: u64,
+}
+
+/// Yield the next 32-byte `RxmRawxMeasView`, or `.None` when exhausted.
+@inline(always)
+pub fn RxmRawxMeasIter.next(mut it: RxmRawxMeasIter) -> Option<RxmRawxMeasView> {
+    if it.offset + LEN_RXM_RAWX_MEAS <= it.items.len() {
+        let start: u64 = it.offset
+        it.offset = start + LEN_RXM_RAWX_MEAS
+        .Some(RxmRawxMeasView { entry: it.items[start..it.offset] })
+    } else {
+        .None
+    }
+}
+
+/// Zero-copy view over a `UBX-RXM-RAWX` (`0x02 0x15`, `16 + N*32`B) payload.
+@derive(Copy)
+pub struct RxmRawxView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-RXM-RAWX` payload (`len >= 16` and `(len - 16) % 32 == 0`).
+@inline(always)
+pub fn RxmRawxView.parse(payload: [u8]) -> RxmRawxView fails { UbxError } {
+    let n: u64 = payload.len()
+    if n < LEN_RXM_RAWX_HEADER {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_RXM,
+            msg_id: MSG_RXM_RAWX,
+            expected: LEN_RXM_RAWX_HEADER,
+            actual: n,
+        }
+    }
+    let body_len: u64 = n - LEN_RXM_RAWX_HEADER
+    if body_len % LEN_RXM_RAWX_MEAS != 0u64 {
+        let expected: u64 = LEN_RXM_RAWX_HEADER + payload[11u64].to_u64() * LEN_RXM_RAWX_MEAS
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_RXM,
+            msg_id: MSG_RXM_RAWX,
+            expected,
+            actual: n,
+        }
+    }
+    RxmRawxView { payload }
+}
+
+@inline(always) pub fn RxmRawxView.raw_bytes(v: RxmRawxView) -> [u8] { v.payload }
+/// Raw IEEE-754 binary64 bits of receiver time of week (`s`).
+@inline(always) pub fn RxmRawxView.rcv_tow_bits(v: RxmRawxView) -> u64 { std.bytes.load_u64_le(v.payload, 0u64) }
+/// Receiver time of week (`s`).
+@inline(always) pub fn RxmRawxView.rcv_tow(v: RxmRawxView) -> f64 { read_f64_le(v.payload, 0u64) }
+/// GPS week number.
+@inline(always) pub fn RxmRawxView.week(v: RxmRawxView) -> u16 { std.bytes.load_u16_le(v.payload, 8u64) }
+/// GPS leap seconds (`GPS - UTC`).
+@inline(always) pub fn RxmRawxView.leap_s(v: RxmRawxView) -> i8 { read_i8(v.payload, 10u64) }
+/// Declared number of measurements.
+@inline(always) pub fn RxmRawxView.num_meas(v: RxmRawxView) -> u8 { v.payload[11u64] }
+@inline(always) pub fn RxmRawxView.rec_stat_raw(v: RxmRawxView) -> u8 { v.payload[12u64] }
+@inline(always) pub fn RxmRawxView.leap_sec_valid(v: RxmRawxView) -> bool { (v.payload[12u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn RxmRawxView.clk_reset(v: RxmRawxView) -> bool { (v.payload[12u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn RxmRawxView.version(v: RxmRawxView) -> u8 { v.payload[13u64] }
+/// Number of 32-byte measurement blocks physically present in the payload.
+@inline(always) pub fn RxmRawxView.meas_count(v: RxmRawxView) -> u64 {
+    (v.payload.len() - LEN_RXM_RAWX_HEADER) / LEN_RXM_RAWX_MEAS
+}
+/// Random-access `idx`-th measurement block (`0`-based), or `.None` if out of bounds.
+@inline(always) pub fn RxmRawxView.meas_at(v: RxmRawxView, idx: u64) -> Option<RxmRawxMeasView> {
+    let start: u64 = LEN_RXM_RAWX_HEADER + idx * LEN_RXM_RAWX_MEAS
+    if start + LEN_RXM_RAWX_MEAS <= v.payload.len() {
+        .Some(RxmRawxMeasView { entry: v.payload[start..start + LEN_RXM_RAWX_MEAS] })
+    } else {
+        .None
+    }
+}
+/// Create a zero-alloc `RxmRawxMeasIter` over all measurements in this packet.
+@inline(always) pub fn RxmRawxView.measurements(v: RxmRawxView) -> RxmRawxMeasIter {
+    RxmRawxMeasIter {
+        items: v.payload[LEN_RXM_RAWX_HEADER..v.payload.len()],
+        offset: 0u64,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UBX-RXM-RTCM (0x02 0x32, 8 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-RXM-RTCM` (`0x02 0x32`, 8B) RTCM input status message.
+@derive(Copy)
+pub struct RxmRtcmView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-RXM-RTCM` payload (must be exactly 8 bytes).
+@inline(always)
+pub fn RxmRtcmView.parse(payload: [u8]) -> RxmRtcmView fails { UbxError } {
+    if payload.len() != LEN_RXM_RTCM {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_RXM,
+            msg_id: MSG_RXM_RTCM,
+            expected: LEN_RXM_RTCM,
+            actual: payload.len(),
+        }
+    }
+    RxmRtcmView { payload }
+}
+
+@inline(always) pub fn RxmRtcmView.raw_bytes(v: RxmRtcmView) -> [u8] { v.payload }
+@inline(always) pub fn RxmRtcmView.version(v: RxmRtcmView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn RxmRtcmView.flags_raw(v: RxmRtcmView) -> u8 { v.payload[1u64] }
+@inline(always) pub fn RxmRtcmView.crc_failed(v: RxmRtcmView) -> bool { (v.payload[1u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn RxmRtcmView.msg_used_raw(v: RxmRtcmView) -> u8 { (v.payload[1u64] >> 1u8) & 0x03u8 }
+@inline(always) pub fn RxmRtcmView.sub_type(v: RxmRtcmView) -> u16 { std.bytes.load_u16_le(v.payload, 2u64) }
+@inline(always) pub fn RxmRtcmView.ref_station(v: RxmRtcmView) -> u16 { std.bytes.load_u16_le(v.payload, 4u64) }
+@inline(always) pub fn RxmRtcmView.msg_type(v: RxmRtcmView) -> u16 { std.bytes.load_u16_le(v.payload, 6u64) }
+
+// ---------------------------------------------------------------------------
+// UBX-ACK-ACK (0x05 0x01, 2 bytes) & UBX-ACK-NAK (0x05 0x00, 2 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-ACK-ACK` (`0x05 0x01`, 2B) payload.
+@derive(Copy)
+pub struct AckAckView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-ACK-ACK` payload (must be exactly 2 bytes).
+@inline(always)
+pub fn AckAckView.parse(payload: [u8]) -> AckAckView fails { UbxError } {
+    if payload.len() != LEN_ACK {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_ACK,
+            msg_id: MSG_ACK_ACK,
+            expected: LEN_ACK,
+            actual: payload.len(),
+        }
+    }
+    AckAckView { payload }
+}
+
+@inline(always) pub fn AckAckView.ack_class(v: AckAckView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn AckAckView.ack_id(v: AckAckView) -> u8 { v.payload[1u64] }
+@inline(always) pub fn AckAckView.matches(v: AckAckView, msg_class: u8, msg_id: u8) -> bool {
+    v.payload[0u64] == msg_class && v.payload[1u64] == msg_id
+}
+
+/// Zero-copy view over a `UBX-ACK-NAK` (`0x05 0x00`, 2B) payload.
+@derive(Copy)
+pub struct AckNakView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-ACK-NAK` payload (must be exactly 2 bytes).
+@inline(always)
+pub fn AckNakView.parse(payload: [u8]) -> AckNakView fails { UbxError } {
+    if payload.len() != LEN_ACK {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_ACK,
+            msg_id: MSG_ACK_NAK,
+            expected: LEN_ACK,
+            actual: payload.len(),
+        }
+    }
+    AckNakView { payload }
+}
+
+@inline(always) pub fn AckNakView.nak_class(v: AckNakView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn AckNakView.nak_id(v: AckNakView) -> u8 { v.payload[1u64] }
+@inline(always) pub fn AckNakView.matches(v: AckNakView, msg_class: u8, msg_id: u8) -> bool {
+    v.payload[0u64] == msg_class && v.payload[1u64] == msg_id
+}
+
+// ---------------------------------------------------------------------------
+// UBX-CFG-RATE (0x06 0x08, 6 bytes) & UBX-CFG-MSG (0x06 0x01, 2/3/8 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-CFG-RATE` (`0x06 0x08`, 6B) payload.
+@derive(Copy)
+pub struct CfgRateView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-CFG-RATE` payload (must be exactly 6 bytes).
+@inline(always)
+pub fn CfgRateView.parse(payload: [u8]) -> CfgRateView fails { UbxError } {
+    if payload.len() != LEN_CFG_RATE {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_CFG,
+            msg_id: MSG_CFG_RATE,
+            expected: LEN_CFG_RATE,
+            actual: payload.len(),
+        }
+    }
+    CfgRateView { payload }
+}
+
+@inline(always) pub fn CfgRateView.raw_bytes(v: CfgRateView) -> [u8] { v.payload }
+@inline(always) pub fn CfgRateView.meas_rate_ms(v: CfgRateView) -> u16 { std.bytes.load_u16_le(v.payload, 0u64) }
+@inline(always) pub fn CfgRateView.nav_rate(v: CfgRateView) -> u16 { std.bytes.load_u16_le(v.payload, 2u64) }
+@inline(always) pub fn CfgRateView.time_ref_raw(v: CfgRateView) -> u16 { std.bytes.load_u16_le(v.payload, 4u64) }
+@inline(always) pub fn CfgRateView.time_ref(v: CfgRateView) -> TimeReference {
+    TimeReference.from_u16(std.bytes.load_u16_le(v.payload, 4u64))
+}
+
+/// Zero-copy view over a `UBX-CFG-MSG` (`0x06 0x01`) payload:
+/// - `2` bytes: poll request for `(msg_class, msg_id)`
+/// - `3` bytes: set message rate on the current port
+/// - `8` bytes: set message rates across all 6 I/O ports
+@derive(Copy)
+pub struct CfgMsgView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-CFG-MSG` payload (`2`, `3`, or `8` bytes).
+@inline(always)
+pub fn CfgMsgView.parse(payload: [u8]) -> CfgMsgView fails { UbxError } {
+    let n: u64 = payload.len()
+    if n != LEN_CFG_MSG_POLL && n != LEN_CFG_MSG_SINGLE && n != LEN_CFG_MSG_ALL {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_CFG,
+            msg_id: MSG_CFG_MSG,
+            expected: LEN_CFG_MSG_ALL,
+            actual: n,
+        }
+    }
+    CfgMsgView { payload }
+}
+
+@inline(always) pub fn CfgMsgView.raw_bytes(v: CfgMsgView) -> [u8] { v.payload }
+@inline(always) pub fn CfgMsgView.msg_class(v: CfgMsgView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn CfgMsgView.msg_id(v: CfgMsgView) -> u8 { v.payload[1u64] }
+@inline(always) pub fn CfgMsgView.is_poll(v: CfgMsgView) -> bool { v.payload.len() == LEN_CFG_MSG_POLL }
+@inline(always) pub fn CfgMsgView.is_single_port(v: CfgMsgView) -> bool { v.payload.len() == LEN_CFG_MSG_SINGLE }
+@inline(always) pub fn CfgMsgView.is_all_ports(v: CfgMsgView) -> bool { v.payload.len() == LEN_CFG_MSG_ALL }
+/// Return the single-port rate (for 3-byte `CFG-MSG`), or `.None` otherwise.
+@inline(always) pub fn CfgMsgView.rate_current_port(v: CfgMsgView) -> Option<u8> {
+    if v.payload.len() == LEN_CFG_MSG_SINGLE { .Some(v.payload[2u64]) } else { .None }
+}
+/// Return the rate for I/O port `port` (`0..=5`) in an 8-byte `CFG-MSG`, or `.None`.
+@inline(always) pub fn CfgMsgView.port_rate(v: CfgMsgView, port: u64) -> Option<u8> {
+    if v.payload.len() == LEN_CFG_MSG_ALL && port < 6u64 {
+        .Some(v.payload[2u64 + port])
+    } else {
+        .None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UBX-MON-VER (0x0A 0x04, 40 + N * 30 bytes) + Zero-Alloc `MonVerExtIter`
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation `@derive(Copy)` iterator over non-empty 30-byte NUL-terminated
+/// extension strings in `UBX-MON-VER`.
+@derive(Copy)
+pub struct MonVerExtIter {
+    priv exts: [u8],
+    priv offset: u64,
+}
+
+/// Yield the next non-empty extension string as a validated UTF-8 byte slice.
+@inline(always)
+pub fn MonVerExtIter.next(mut it: MonVerExtIter) -> Option<[u8]> {
+    while it.offset + LEN_MON_VER_EXT <= it.exts.len() {
+        let start: u64 = it.offset
+        it.offset = start + LEN_MON_VER_EXT
+        let slot: [u8] = it.exts[start..it.offset]
+        if is_valid_cstr(slot) {
+            let s: [u8] = cstr_bytes(slot)
+            if s.len() > 0u64 {
+                return .Some(s)
+            }
+        } else {
+            return .None
+        }
+    }
+    .None
+}
+
+/// Zero-copy view over a `UBX-MON-VER` (`0x0A 0x04`, `40 + N*30`B) receiver version payload.
+@derive(Copy)
+pub struct MonVerView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-MON-VER` payload (`len >= 40`, `(len - 40) % 30 == 0`,
+/// and every fixed-width string field is NUL-terminated valid UTF-8).
+pub fn MonVerView.parse(payload: [u8]) -> MonVerView fails { UbxError } {
+    let n: u64 = payload.len()
+    if n < LEN_MON_VER_HEADER || (n - LEN_MON_VER_HEADER) % LEN_MON_VER_EXT != 0u64 {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_MON,
+            msg_id: MSG_MON_VER,
+            expected: LEN_MON_VER_HEADER,
+            actual: n,
+        }
+    }
+    if !is_valid_cstr(payload[0u64..30u64]) {
+        fail .InvalidField { msg_class: CLASS_MON, msg_id: MSG_MON_VER, offset: 0u64 }
+    }
+    if !is_valid_cstr(payload[30u64..40u64]) {
+        fail .InvalidField { msg_class: CLASS_MON, msg_id: MSG_MON_VER, offset: 30u64 }
+    }
+    let off: u64 = LEN_MON_VER_HEADER
+    while off < n {
+        if !is_valid_cstr(payload[off..off + LEN_MON_VER_EXT]) {
+            fail .InvalidField { msg_class: CLASS_MON, msg_id: MSG_MON_VER, offset: off }
+        }
+        off += LEN_MON_VER_EXT
+    }
+    MonVerView { payload }
+}
+
+@inline(always) pub fn MonVerView.raw_bytes(v: MonVerView) -> [u8] { v.payload }
+/// Validated UTF-8 software version string bytes (excluding NUL padding).
+@inline(always) pub fn MonVerView.sw_version_bytes(v: MonVerView) -> [u8] { cstr_bytes(v.payload[0u64..30u64]) }
+/// Validated UTF-8 hardware version string bytes (excluding NUL padding).
+@inline(always) pub fn MonVerView.hw_version_bytes(v: MonVerView) -> [u8] { cstr_bytes(v.payload[30u64..40u64]) }
+/// Raw 30-byte software version field (including NUL padding).
+@inline(always) pub fn MonVerView.sw_version_raw(v: MonVerView) -> [u8] { v.payload[0u64..30u64] }
+/// Raw 10-byte hardware version field (including NUL padding).
+@inline(always) pub fn MonVerView.hw_version_raw(v: MonVerView) -> [u8] { v.payload[30u64..40u64] }
+/// Number of 30-byte extension slots present in the payload.
+@inline(always) pub fn MonVerView.ext_slot_count(v: MonVerView) -> u64 {
+    (v.payload.len() - LEN_MON_VER_HEADER) / LEN_MON_VER_EXT
+}
+/// Create a zero-alloc `MonVerExtIter` over all non-empty extension strings.
+@inline(always) pub fn MonVerView.extensions(v: MonVerView) -> MonVerExtIter {
+    MonVerExtIter {
+        exts: v.payload[LEN_MON_VER_HEADER..v.payload.len()],
+        offset: 0u64,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UBX-MON-HW (0x0A 0x09, 60 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-MON-HW` (`0x0A 0x09`, 60B) hardware status payload.
+@derive(Copy)
+pub struct MonHwView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-MON-HW` payload (must be exactly 60 bytes).
+@inline(always)
+pub fn MonHwView.parse(payload: [u8]) -> MonHwView fails { UbxError } {
+    if payload.len() != LEN_MON_HW {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_MON,
+            msg_id: MSG_MON_HW,
+            expected: LEN_MON_HW,
+            actual: payload.len(),
+        }
+    }
+    MonHwView { payload }
+}
+
+@inline(always) pub fn MonHwView.raw_bytes(v: MonHwView) -> [u8] { v.payload }
+@inline(always) pub fn MonHwView.pin_sel(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn MonHwView.pin_bank(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 4u64) }
+@inline(always) pub fn MonHwView.pin_dir(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 8u64) }
+@inline(always) pub fn MonHwView.pin_val(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 12u64) }
+@inline(always) pub fn MonHwView.noise_per_ms(v: MonHwView) -> u16 { std.bytes.load_u16_le(v.payload, 16u64) }
+@inline(always) pub fn MonHwView.agc_cnt(v: MonHwView) -> u16 { std.bytes.load_u16_le(v.payload, 18u64) }
+@inline(always) pub fn MonHwView.a_status_raw(v: MonHwView) -> u8 { v.payload[20u64] }
+@inline(always) pub fn MonHwView.a_status(v: MonHwView) -> AntennaStatus { AntennaStatus.from_u8(v.payload[20u64]) }
+@inline(always) pub fn MonHwView.a_power_raw(v: MonHwView) -> u8 { v.payload[21u64] }
+@inline(always) pub fn MonHwView.a_power(v: MonHwView) -> AntennaPower { AntennaPower.from_u8(v.payload[21u64]) }
+@inline(always) pub fn MonHwView.flags_raw(v: MonHwView) -> u8 { v.payload[22u64] }
+@inline(always) pub fn MonHwView.rtc_calib(v: MonHwView) -> bool { (v.payload[22u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn MonHwView.safe_boot(v: MonHwView) -> bool { (v.payload[22u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn MonHwView.jamming_state(v: MonHwView) -> JammingState { JammingState.from_bits(v.payload[22u64] >> 2u8) }
+@inline(always) pub fn MonHwView.xtal_absent(v: MonHwView) -> bool { (v.payload[22u64] & 0x10u8) != 0u8 }
+@inline(always) pub fn MonHwView.used_mask(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 24u64) }
+/// 17-byte virtual pin manager mapping array (`vp[0..17]`).
+@inline(always) pub fn MonHwView.vp(v: MonHwView) -> [u8] { v.payload[28u64..45u64] }
+/// CW jamming indicator (`0..=255`).
+@inline(always) pub fn MonHwView.jam_ind(v: MonHwView) -> u8 { v.payload[45u64] }
+@inline(always) pub fn MonHwView.pin_irq(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 48u64) }
+@inline(always) pub fn MonHwView.pull_h(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 52u64) }
+@inline(always) pub fn MonHwView.pull_l(v: MonHwView) -> u32 { std.bytes.load_u32_le(v.payload, 56u64) }
+
+// ---------------------------------------------------------------------------
+// UBX-TIM-TP (0x0D 0x01, 16 bytes) & UBX-TIM-TM2 (0x0D 0x03, 28 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-TIM-TP` (`0x0D 0x01`, 16B) time pulse message.
+@derive(Copy)
+pub struct TimTpView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-TIM-TP` payload (must be exactly 16 bytes).
+@inline(always)
+pub fn TimTpView.parse(payload: [u8]) -> TimTpView fails { UbxError } {
+    if payload.len() != LEN_TIM_TP {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_TIM,
+            msg_id: MSG_TIM_TP,
+            expected: LEN_TIM_TP,
+            actual: payload.len(),
+        }
+    }
+    TimTpView { payload }
+}
+
+@inline(always) pub fn TimTpView.raw_bytes(v: TimTpView) -> [u8] { v.payload }
+@inline(always) pub fn TimTpView.tow_ms(v: TimTpView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn TimTpView.tow_sub_ms(v: TimTpView) -> u32 { std.bytes.load_u32_le(v.payload, 4u64) }
+@inline(always) pub fn TimTpView.q_err_ps(v: TimTpView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn TimTpView.week(v: TimTpView) -> u16 { std.bytes.load_u16_le(v.payload, 12u64) }
+@inline(always) pub fn TimTpView.flags_raw(v: TimTpView) -> u8 { v.payload[14u64] }
+@inline(always) pub fn TimTpView.is_utc_time_base(v: TimTpView) -> bool { (v.payload[14u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn TimTpView.utc_available(v: TimTpView) -> bool { (v.payload[14u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn TimTpView.raim_state_raw(v: TimTpView) -> u8 { (v.payload[14u64] >> 2u8) & 0x03u8 }
+@inline(always) pub fn TimTpView.q_err_valid(v: TimTpView) -> bool { (v.payload[14u64] & 0x10u8) == 0u8 }
+@inline(always) pub fn TimTpView.ref_info_raw(v: TimTpView) -> u8 { v.payload[15u64] }
+@inline(always) pub fn TimTpView.time_ref_gnss_raw(v: TimTpView) -> u8 { v.payload[15u64] & 0x0Fu8 }
+@inline(always) pub fn TimTpView.utc_standard_raw(v: TimTpView) -> u8 { (v.payload[15u64] >> 4u8) & 0x0Fu8 }
+
+/// Zero-copy view over a `UBX-TIM-TM2` (`0x0D 0x03`, 28B) time mark message.
+@derive(Copy)
+pub struct TimTm2View {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-TIM-TM2` payload (must be exactly 28 bytes).
+@inline(always)
+pub fn TimTm2View.parse(payload: [u8]) -> TimTm2View fails { UbxError } {
+    if payload.len() != LEN_TIM_TM2 {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_TIM,
+            msg_id: MSG_TIM_TM2,
+            expected: LEN_TIM_TM2,
+            actual: payload.len(),
+        }
+    }
+    TimTm2View { payload }
+}
+
+@inline(always) pub fn TimTm2View.raw_bytes(v: TimTm2View) -> [u8] { v.payload }
+@inline(always) pub fn TimTm2View.ch(v: TimTm2View) -> u8 { v.payload[0u64] }
+@inline(always) pub fn TimTm2View.flags_raw(v: TimTm2View) -> u8 { v.payload[1u64] }
+@inline(always) pub fn TimTm2View.is_running_mode(v: TimTm2View) -> bool { (v.payload[1u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn TimTm2View.is_stopped(v: TimTm2View) -> bool { (v.payload[1u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn TimTm2View.new_falling_edge(v: TimTm2View) -> bool { (v.payload[1u64] & 0x04u8) != 0u8 }
+@inline(always) pub fn TimTm2View.time_base_raw(v: TimTm2View) -> u8 { (v.payload[1u64] >> 3u8) & 0x03u8 }
+@inline(always) pub fn TimTm2View.utc_available(v: TimTm2View) -> bool { (v.payload[1u64] & 0x20u8) != 0u8 }
+@inline(always) pub fn TimTm2View.time_valid(v: TimTm2View) -> bool { (v.payload[1u64] & 0x40u8) != 0u8 }
+@inline(always) pub fn TimTm2View.new_rising_edge(v: TimTm2View) -> bool { (v.payload[1u64] & 0x80u8) != 0u8 }
+@inline(always) pub fn TimTm2View.count(v: TimTm2View) -> u16 { std.bytes.load_u16_le(v.payload, 2u64) }
+@inline(always) pub fn TimTm2View.wn_r(v: TimTm2View) -> u16 { std.bytes.load_u16_le(v.payload, 4u64) }
+@inline(always) pub fn TimTm2View.wn_f(v: TimTm2View) -> u16 { std.bytes.load_u16_le(v.payload, 6u64) }
+@inline(always) pub fn TimTm2View.tow_ms_r(v: TimTm2View) -> u32 { std.bytes.load_u32_le(v.payload, 8u64) }
+@inline(always) pub fn TimTm2View.tow_sub_ms_r(v: TimTm2View) -> u32 { std.bytes.load_u32_le(v.payload, 12u64) }
+@inline(always) pub fn TimTm2View.tow_ms_f(v: TimTm2View) -> u32 { std.bytes.load_u32_le(v.payload, 16u64) }
+@inline(always) pub fn TimTm2View.tow_sub_ms_f(v: TimTm2View) -> u32 { std.bytes.load_u32_le(v.payload, 20u64) }
+@inline(always) pub fn TimTm2View.acc_est_ns(v: TimTm2View) -> u32 { std.bytes.load_u32_le(v.payload, 24u64) }
+
+// ---------------------------------------------------------------------------
+// Unified Zero-Allocation `UbxPacketView` Dispatch Enum (`@derive(Copy)`)
+// ---------------------------------------------------------------------------
+
+/// Unified zero-copy `@derive(Copy)` dispatch enum covering all 25 typed UBX
+/// packets plus `Unknown(UbxFrameView)` for unmapped / vendor-specific frames.
+@derive(Copy)
+pub enum UbxPacketView {
+    // NAV (0x01)
+    NavPosEcef(NavPosEcefView)
+    NavPosLlh(NavPosLlhView)
+    NavStatus(NavStatusView)
+    NavDop(NavDopView)
+    NavSol(NavSolView)
+    NavPvt(NavPvtView)
+    NavVelEcef(NavVelEcefView)
+    NavVelNed(NavVelNedView)
+    NavHpPosEcef(NavHpPosEcefView)
+    NavHpPosLlh(NavHpPosLlhView)
+    NavTimeGps(NavTimeGpsView)
+    NavTimeUtc(NavTimeUtcView)
+    NavClock(NavClockView)
+    NavSat(NavSatView)
+    NavRelPosNed(NavRelPosNedView)
+    // RXM (0x02)
+    RxmRawx(RxmRawxView)
+    RxmRtcm(RxmRtcmView)
+    // ACK (0x05)
+    AckAck(AckAckView)
+    AckNak(AckNakView)
+    // CFG (0x06)
+    CfgRate(CfgRateView)
+    CfgMsg(CfgMsgView)
+    // MON (0x0A)
+    MonVer(MonVerView)
+    MonHw(MonHwView)
+    // TIM (0x0D)
+    TimTp(TimTpView)
+    TimTm2(TimTm2View)
+    // Fallback for unmapped or custom UBX frames
+    Unknown(UbxFrameView)
+}
+
+/// Decode a verified `UbxFrameView` into a typed `UbxPacketView` (returns
+/// `.Unknown(frame)` for unrecognized `(msg_class, msg_id)` pairs, or fails
+/// with `InvalidPayloadLength` / `InvalidField` if a known packet is malformed).
+pub fn UbxFrameView.decode(frame: UbxFrameView) -> UbxPacketView fails { UbxError } {
+    let cls: u8 = frame.msg_class
+    let id: u8 = frame.msg_id
+    let p: [u8] = frame.payload
+    if cls == CLASS_NAV {
+        match id {
+            0x01u8 => .NavPosEcef(NavPosEcefView.parse(p)?),
+            0x02u8 => .NavPosLlh(NavPosLlhView.parse(p)?),
+            0x03u8 => .NavStatus(NavStatusView.parse(p)?),
+            0x04u8 => .NavDop(NavDopView.parse(p)?),
+            0x06u8 => .NavSol(NavSolView.parse(p)?),
+            0x07u8 => .NavPvt(NavPvtView.parse(p)?),
+            0x11u8 => .NavVelEcef(NavVelEcefView.parse(p)?),
+            0x12u8 => .NavVelNed(NavVelNedView.parse(p)?),
+            0x13u8 => .NavHpPosEcef(NavHpPosEcefView.parse(p)?),
+            0x14u8 => .NavHpPosLlh(NavHpPosLlhView.parse(p)?),
+            0x20u8 => .NavTimeGps(NavTimeGpsView.parse(p)?),
+            0x21u8 => .NavTimeUtc(NavTimeUtcView.parse(p)?),
+            0x22u8 => .NavClock(NavClockView.parse(p)?),
+            0x35u8 => .NavSat(NavSatView.parse(p)?),
+            0x3Cu8 => .NavRelPosNed(NavRelPosNedView.parse(p)?),
+            _ => .Unknown(frame),
+        }
+    } else if cls == CLASS_RXM {
+        match id {
+            0x15u8 => .RxmRawx(RxmRawxView.parse(p)?),
+            0x32u8 => .RxmRtcm(RxmRtcmView.parse(p)?),
+            _ => .Unknown(frame),
+        }
+    } else if cls == CLASS_ACK {
+        match id {
+            0x00u8 => .AckNak(AckNakView.parse(p)?),
+            0x01u8 => .AckAck(AckAckView.parse(p)?),
+            _ => .Unknown(frame),
+        }
+    } else if cls == CLASS_CFG {
+        match id {
+            0x01u8 => .CfgMsg(CfgMsgView.parse(p)?),
+            0x08u8 => .CfgRate(CfgRateView.parse(p)?),
+            _ => .Unknown(frame),
+        }
+    } else if cls == CLASS_MON {
+        match id {
+            0x04u8 => .MonVer(MonVerView.parse(p)?),
+            0x09u8 => .MonHw(MonHwView.parse(p)?),
+            _ => .Unknown(frame),
+        }
+    } else if cls == CLASS_TIM {
+        match id {
+            0x01u8 => .TimTp(TimTpView.parse(p)?),
+            0x03u8 => .TimTm2(TimTm2View.parse(p)?),
+            _ => .Unknown(frame),
+        }
+    } else {
+        .Unknown(frame)
+    }
+}
+
+/// Strictly decode a `UbxFrameView`, failing with `UbxError.UnknownPacket` if
+/// `(msg_class, msg_id)` is not among the 25 typed packet variants.
+pub fn UbxFrameView.decode_known(frame: UbxFrameView) -> UbxPacketView fails { UbxError } {
+    let pkt: UbxPacketView = frame.decode()?
+    match pkt {
+        .Unknown(_) => fail .UnknownPacket { msg_class: frame.msg_class, msg_id: frame.msg_id },
+        _ => pkt,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Single-Pass Zero-Alloc Stream Scanner (`UbxSummary` + `scan_ubx_summary`)
+// ---------------------------------------------------------------------------
+
+/// Aggregate telemetry produced in a single zero-allocation pass over a UBX stream.
+@derive(Eq, Show)
+pub struct UbxSummary {
+    pub total_frames: u64 = 0u64,
+    pub nav_frames: u64 = 0u64,
+    pub rxm_frames: u64 = 0u64,
+    pub ack_frames: u64 = 0u64,
+    pub cfg_frames: u64 = 0u64,
+    pub mon_frames: u64 = 0u64,
+    pub tim_frames: u64 = 0u64,
+    pub unknown_frames: u64 = 0u64,
+    pub malformed_known_frames: u64 = 0u64,
+    pub skipped_bytes: u64 = 0u64,
+    pub checksum_errors: u64 = 0u64,
+    pub nav_pvt_count: u64 = 0u64,
+    pub nav_sat_svs_total: u64 = 0u64,
+    pub rxm_rawx_meas_total: u64 = 0u64,
+    pub fix_3d_count: u64 = 0u64,
+    pub max_num_sv: u8 = 0u8,
+    pub last_itow: u32 = 0u32,
+}
+
+priv fn accumulate_packet(mut sum: UbxSummary, pkt: UbxPacketView) {
+    match pkt {
+        .NavPvt(p) => {
+            sum.nav_frames += 1u64
+            sum.nav_pvt_count += 1u64
+            sum.last_itow = p.itow()
+            if p.fix_type() == .Fix3D || p.fix_type() == .GnssPlusDeadReckoning {
+                sum.fix_3d_count += 1u64
+            }
+            if p.num_satellites() > sum.max_num_sv {
+                sum.max_num_sv = p.num_satellites()
+            }
+        }
+        .NavSat(s) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = s.itow()
+            sum.nav_sat_svs_total += s.sv_count()
+        }
+        .NavPosEcef(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavPosLlh(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavStatus(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavDop(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavSol(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+            if p.num_sv() > sum.max_num_sv {
+                sum.max_num_sv = p.num_sv()
+            }
+        }
+        .NavVelEcef(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavVelNed(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavHpPosEcef(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavHpPosLlh(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavTimeGps(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavTimeUtc(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavClock(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .NavRelPosNed(p) => {
+            sum.nav_frames += 1u64
+            sum.last_itow = p.itow()
+        }
+        .RxmRawx(r) => {
+            sum.rxm_frames += 1u64
+            sum.rxm_rawx_meas_total += r.meas_count()
+        }
+        .RxmRtcm(_) => {
+            sum.rxm_frames += 1u64
+        }
+        .AckAck(_) | .AckNak(_) => {
+            sum.ack_frames += 1u64
+        }
+        .CfgRate(_) | .CfgMsg(_) => {
+            sum.cfg_frames += 1u64
+        }
+        .MonVer(_) | .MonHw(_) => {
+            sum.mon_frames += 1u64
+        }
+        .TimTp(_) | .TimTm2(_) => {
+            sum.tim_frames += 1u64
+        }
+        .Unknown(_) => {
+            sum.unknown_frames += 1u64
+        }
+    }
+}
+
+/// Scan an arbitrary byte stream (including mixed UBX + NMEA + noise) in a single
+/// zero-allocation pass, counting verified frames, decoded classes, satellite and
+/// raw-measurement blocks, skipped bytes, and checksum errors. Never fails.
+pub fn scan_ubx_summary(data: [u8]) -> UbxSummary {
+    let sum: UbxSummary = UbxSummary {}
+    let it: UbxFrameIter = UbxFrameIter.resync(data)
+    loop {
+        let next_res: Result<Option<UbxFrameView>, UbxError> = try { it.next()? }
+        let frame_opt: Option<UbxFrameView> = match next_res {
+            .Ok(opt) => opt,
+            .Err(_) => break,
+        }
+        let .Some(frame) = frame_opt else { break }
+        sum.total_frames += 1u64
+        let dec_res: Result<UbxPacketView, UbxError> = try { frame.decode()? }
+        match dec_res {
+            .Ok(pkt) => accumulate_packet(mut sum, pkt),
+            .Err(_) => { sum.malformed_known_frames += 1u64 }
+        }
+    }
+    sum.skipped_bytes = it.skipped_bytes()
+    sum.checksum_errors = it.checksum_errors()
+    sum
+}
+
+/// Strictly scan a contiguous UBX stream, failing immediately on any sync,
+/// truncation, checksum, or typed packet payload error. Zero heap allocations.
+pub fn scan_ubx_summary_strict(data: [u8]) -> UbxSummary fails { UbxError } {
+    let sum: UbxSummary = UbxSummary {}
+    let it: UbxFrameIter = UbxFrameIter.strict(data)
+    loop {
+        let .Some(frame) = it.next()? else { break }
+        sum.total_frames += 1u64
+        let pkt: UbxPacketView = frame.decode()?
+        accumulate_packet(mut sum, pkt)
+    }
+    sum
+}

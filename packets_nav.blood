@@ -1,0 +1,830 @@
+/// Zero-allocation `@derive(Copy)` views for all 15 essential UBX-NAV (`0x01`)
+/// GNSS navigation packets:
+/// `NavPosEcef`, `NavPosLlh`, `NavStatus`, `NavDop`, `NavSol`, `NavPvt`,
+/// `NavVelEcef`, `NavVelNed`, `NavHpPosEcef`, `NavHpPosLlh`, `NavTimeGps`,
+/// `NavTimeUtc`, `NavClock`, `NavSat` (`+ NavSatItemView` & `NavSatItemIter`),
+/// and `NavRelPosNed` (both v0 40B and v1 64B layouts).
+namespace ublox_ubx
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-POSECEF (0x01 0x01, 20 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-POSECEF` (`0x01 0x01`, 20B) payload.
+@derive(Copy)
+pub struct NavPosEcefView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-POSECEF` payload (must be exactly 20 bytes).
+@inline(always)
+pub fn NavPosEcefView.parse(payload: [u8]) -> NavPosEcefView fails { UbxError } {
+    if payload.len() != LEN_NAV_POSECEF {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_POSECEF,
+            expected: LEN_NAV_POSECEF,
+            actual: payload.len(),
+        }
+    }
+    NavPosEcefView { payload }
+}
+
+@inline(always) pub fn NavPosEcefView.raw_bytes(v: NavPosEcefView) -> [u8] { v.payload }
+/// GPS time of week of the navigation epoch (`ms`).
+@inline(always) pub fn NavPosEcefView.itow(v: NavPosEcefView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+/// ECEF X coordinate (`cm`).
+@inline(always) pub fn NavPosEcefView.ecef_x_cm(v: NavPosEcefView) -> i32 { read_i32_le(v.payload, 4u64) }
+/// ECEF Y coordinate (`cm`).
+@inline(always) pub fn NavPosEcefView.ecef_y_cm(v: NavPosEcefView) -> i32 { read_i32_le(v.payload, 8u64) }
+/// ECEF Z coordinate (`cm`).
+@inline(always) pub fn NavPosEcefView.ecef_z_cm(v: NavPosEcefView) -> i32 { read_i32_le(v.payload, 12u64) }
+/// Position accuracy estimate (`cm`).
+@inline(always) pub fn NavPosEcefView.p_acc_cm(v: NavPosEcefView) -> u32 { std.bytes.load_u32_le(v.payload, 16u64) }
+/// ECEF X coordinate (`m`).
+@inline(always) pub fn NavPosEcefView.ecef_x_m(v: NavPosEcefView) -> f64 { v.ecef_x_cm().to_f64() * 1.0e-2f64 }
+/// ECEF Y coordinate (`m`).
+@inline(always) pub fn NavPosEcefView.ecef_y_m(v: NavPosEcefView) -> f64 { v.ecef_y_cm().to_f64() * 1.0e-2f64 }
+/// ECEF Z coordinate (`m`).
+@inline(always) pub fn NavPosEcefView.ecef_z_m(v: NavPosEcefView) -> f64 { v.ecef_z_cm().to_f64() * 1.0e-2f64 }
+/// Position accuracy estimate (`m`).
+@inline(always) pub fn NavPosEcefView.p_acc_m(v: NavPosEcefView) -> f64 { v.p_acc_cm().to_f64() * 1.0e-2f64 }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-POSLLH (0x01 0x02, 28 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-POSLLH` (`0x01 0x02`, 28B) payload.
+@derive(Copy)
+pub struct NavPosLlhView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-POSLLH` payload (must be exactly 28 bytes).
+@inline(always)
+pub fn NavPosLlhView.parse(payload: [u8]) -> NavPosLlhView fails { UbxError } {
+    if payload.len() != LEN_NAV_POSLLH {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_POSLLH,
+            expected: LEN_NAV_POSLLH,
+            actual: payload.len(),
+        }
+    }
+    NavPosLlhView { payload }
+}
+
+@inline(always) pub fn NavPosLlhView.raw_bytes(v: NavPosLlhView) -> [u8] { v.payload }
+/// GPS time of week (`ms`).
+@inline(always) pub fn NavPosLlhView.itow(v: NavPosLlhView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+/// Raw longitude (`deg * 1e-7`).
+@inline(always) pub fn NavPosLlhView.lon_raw(v: NavPosLlhView) -> i32 { read_i32_le(v.payload, 4u64) }
+/// Raw latitude (`deg * 1e-7`).
+@inline(always) pub fn NavPosLlhView.lat_raw(v: NavPosLlhView) -> i32 { read_i32_le(v.payload, 8u64) }
+/// Height above ellipsoid (`mm`).
+@inline(always) pub fn NavPosLlhView.height_mm(v: NavPosLlhView) -> i32 { read_i32_le(v.payload, 12u64) }
+/// Height above mean sea level (`mm`).
+@inline(always) pub fn NavPosLlhView.height_msl_mm(v: NavPosLlhView) -> i32 { read_i32_le(v.payload, 16u64) }
+/// Horizontal accuracy estimate (`mm`).
+@inline(always) pub fn NavPosLlhView.h_acc_mm(v: NavPosLlhView) -> u32 { std.bytes.load_u32_le(v.payload, 20u64) }
+/// Vertical accuracy estimate (`mm`).
+@inline(always) pub fn NavPosLlhView.v_acc_mm(v: NavPosLlhView) -> u32 { std.bytes.load_u32_le(v.payload, 24u64) }
+/// Longitude (`deg`).
+@inline(always) pub fn NavPosLlhView.lon_deg(v: NavPosLlhView) -> f64 { v.lon_raw().to_f64() * 1.0e-7f64 }
+/// Latitude (`deg`).
+@inline(always) pub fn NavPosLlhView.lat_deg(v: NavPosLlhView) -> f64 { v.lat_raw().to_f64() * 1.0e-7f64 }
+/// Height above ellipsoid (`m`).
+@inline(always) pub fn NavPosLlhView.height_m(v: NavPosLlhView) -> f64 { v.height_mm().to_f64() * 1.0e-3f64 }
+/// Height above mean sea level (`m`).
+@inline(always) pub fn NavPosLlhView.height_msl_m(v: NavPosLlhView) -> f64 { v.height_msl_mm().to_f64() * 1.0e-3f64 }
+/// Horizontal accuracy estimate (`m`).
+@inline(always) pub fn NavPosLlhView.h_acc_m(v: NavPosLlhView) -> f64 { v.h_acc_mm().to_f64() * 1.0e-3f64 }
+/// Vertical accuracy estimate (`m`).
+@inline(always) pub fn NavPosLlhView.v_acc_m(v: NavPosLlhView) -> f64 { v.v_acc_mm().to_f64() * 1.0e-3f64 }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-STATUS (0x01 0x03, 16 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-STATUS` (`0x01 0x03`, 16B) payload.
+@derive(Copy)
+pub struct NavStatusView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-STATUS` payload (must be exactly 16 bytes).
+@inline(always)
+pub fn NavStatusView.parse(payload: [u8]) -> NavStatusView fails { UbxError } {
+    if payload.len() != LEN_NAV_STATUS {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_STATUS,
+            expected: LEN_NAV_STATUS,
+            actual: payload.len(),
+        }
+    }
+    NavStatusView { payload }
+}
+
+@inline(always) pub fn NavStatusView.raw_bytes(v: NavStatusView) -> [u8] { v.payload }
+@inline(always) pub fn NavStatusView.itow(v: NavStatusView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavStatusView.fix_type_raw(v: NavStatusView) -> u8 { v.payload[4u64] }
+@inline(always) pub fn NavStatusView.fix_type(v: NavStatusView) -> GnssFixType { GnssFixType.from_u8(v.payload[4u64]) }
+@inline(always) pub fn NavStatusView.flags_raw(v: NavStatusView) -> u8 { v.payload[5u64] }
+@inline(always) pub fn NavStatusView.gps_fix_ok(v: NavStatusView) -> bool { (v.payload[5u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavStatusView.diff_soln(v: NavStatusView) -> bool { (v.payload[5u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn NavStatusView.wkn_set(v: NavStatusView) -> bool { (v.payload[5u64] & 0x04u8) != 0u8 }
+@inline(always) pub fn NavStatusView.tow_set(v: NavStatusView) -> bool { (v.payload[5u64] & 0x08u8) != 0u8 }
+@inline(always) pub fn NavStatusView.fix_stat_raw(v: NavStatusView) -> u8 { v.payload[6u64] }
+@inline(always) pub fn NavStatusView.has_pr_prr_correction(v: NavStatusView) -> bool { (v.payload[6u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavStatusView.map_matching_raw(v: NavStatusView) -> u8 { (v.payload[6u64] >> 6u8) & 0x03u8 }
+@inline(always) pub fn NavStatusView.flags2_raw(v: NavStatusView) -> u8 { v.payload[7u64] }
+@inline(always) pub fn NavStatusView.psm_state_raw(v: NavStatusView) -> u8 { v.payload[7u64] & 0x03u8 }
+/// Time to first fix (`ms`).
+@inline(always) pub fn NavStatusView.ttff_ms(v: NavStatusView) -> u32 { std.bytes.load_u32_le(v.payload, 8u64) }
+/// Milliseconds since startup / reset.
+@inline(always) pub fn NavStatusView.uptime_ms(v: NavStatusView) -> u32 { std.bytes.load_u32_le(v.payload, 12u64) }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-DOP (0x01 0x04, 18 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-DOP` (`0x01 0x04`, 18B) payload.
+@derive(Copy)
+pub struct NavDopView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-DOP` payload (must be exactly 18 bytes).
+@inline(always)
+pub fn NavDopView.parse(payload: [u8]) -> NavDopView fails { UbxError } {
+    if payload.len() != LEN_NAV_DOP {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_DOP,
+            expected: LEN_NAV_DOP,
+            actual: payload.len(),
+        }
+    }
+    NavDopView { payload }
+}
+
+@inline(always) pub fn NavDopView.raw_bytes(v: NavDopView) -> [u8] { v.payload }
+@inline(always) pub fn NavDopView.itow(v: NavDopView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavDopView.gdop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 4u64) }
+@inline(always) pub fn NavDopView.pdop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 6u64) }
+@inline(always) pub fn NavDopView.tdop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 8u64) }
+@inline(always) pub fn NavDopView.vdop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 10u64) }
+@inline(always) pub fn NavDopView.hdop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 12u64) }
+@inline(always) pub fn NavDopView.ndop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 14u64) }
+@inline(always) pub fn NavDopView.edop_raw(v: NavDopView) -> u16 { std.bytes.load_u16_le(v.payload, 16u64) }
+@inline(always) pub fn NavDopView.gdop(v: NavDopView) -> f64 { v.gdop_raw().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavDopView.pdop(v: NavDopView) -> f64 { v.pdop_raw().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavDopView.tdop(v: NavDopView) -> f64 { v.tdop_raw().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavDopView.vdop(v: NavDopView) -> f64 { v.vdop_raw().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavDopView.hdop(v: NavDopView) -> f64 { v.hdop_raw().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavDopView.ndop(v: NavDopView) -> f64 { v.ndop_raw().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavDopView.edop(v: NavDopView) -> f64 { v.edop_raw().to_f64() * 1.0e-2f64 }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-SOL (0x01 0x06, 52 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-SOL` (`0x01 0x06`, 52B) payload.
+@derive(Copy)
+pub struct NavSolView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-SOL` payload (must be exactly 52 bytes).
+@inline(always)
+pub fn NavSolView.parse(payload: [u8]) -> NavSolView fails { UbxError } {
+    if payload.len() != LEN_NAV_SOL {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_SOL,
+            expected: LEN_NAV_SOL,
+            actual: payload.len(),
+        }
+    }
+    NavSolView { payload }
+}
+
+@inline(always) pub fn NavSolView.raw_bytes(v: NavSolView) -> [u8] { v.payload }
+@inline(always) pub fn NavSolView.itow(v: NavSolView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavSolView.ftow_ns(v: NavSolView) -> i32 { read_i32_le(v.payload, 4u64) }
+@inline(always) pub fn NavSolView.week(v: NavSolView) -> i16 { read_i16_le(v.payload, 8u64) }
+@inline(always) pub fn NavSolView.fix_type_raw(v: NavSolView) -> u8 { v.payload[10u64] }
+@inline(always) pub fn NavSolView.fix_type(v: NavSolView) -> GnssFixType { GnssFixType.from_u8(v.payload[10u64]) }
+@inline(always) pub fn NavSolView.flags_raw(v: NavSolView) -> u8 { v.payload[11u64] }
+@inline(always) pub fn NavSolView.gps_fix_ok(v: NavSolView) -> bool { (v.payload[11u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavSolView.diff_soln(v: NavSolView) -> bool { (v.payload[11u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn NavSolView.ecef_x_cm(v: NavSolView) -> i32 { read_i32_le(v.payload, 12u64) }
+@inline(always) pub fn NavSolView.ecef_y_cm(v: NavSolView) -> i32 { read_i32_le(v.payload, 16u64) }
+@inline(always) pub fn NavSolView.ecef_z_cm(v: NavSolView) -> i32 { read_i32_le(v.payload, 20u64) }
+@inline(always) pub fn NavSolView.p_acc_cm(v: NavSolView) -> u32 { std.bytes.load_u32_le(v.payload, 24u64) }
+@inline(always) pub fn NavSolView.ecef_vx_cms(v: NavSolView) -> i32 { read_i32_le(v.payload, 28u64) }
+@inline(always) pub fn NavSolView.ecef_vy_cms(v: NavSolView) -> i32 { read_i32_le(v.payload, 32u64) }
+@inline(always) pub fn NavSolView.ecef_vz_cms(v: NavSolView) -> i32 { read_i32_le(v.payload, 36u64) }
+@inline(always) pub fn NavSolView.s_acc_cms(v: NavSolView) -> u32 { std.bytes.load_u32_le(v.payload, 40u64) }
+@inline(always) pub fn NavSolView.pdop_raw(v: NavSolView) -> u16 { std.bytes.load_u16_le(v.payload, 44u64) }
+@inline(always) pub fn NavSolView.num_sv(v: NavSolView) -> u8 { v.payload[47u64] }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-PVT (0x01 0x07, 92 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-PVT` (`0x01 0x07`, 92B) navigation solution.
+@derive(Copy)
+pub struct NavPvtView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-PVT` payload (must be exactly 92 bytes).
+@inline(always)
+pub fn NavPvtView.parse(payload: [u8]) -> NavPvtView fails { UbxError } {
+    if payload.len() != LEN_NAV_PVT {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_PVT,
+            expected: LEN_NAV_PVT,
+            actual: payload.len(),
+        }
+    }
+    NavPvtView { payload }
+}
+
+@inline(always) pub fn NavPvtView.raw_bytes(v: NavPvtView) -> [u8] { v.payload }
+/// GPS time of week (`ms`).
+@inline(always) pub fn NavPvtView.itow(v: NavPvtView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+/// UTC year.
+@inline(always) pub fn NavPvtView.year(v: NavPvtView) -> u16 { std.bytes.load_u16_le(v.payload, 4u64) }
+/// UTC month (`1..=12`).
+@inline(always) pub fn NavPvtView.month(v: NavPvtView) -> u8 { v.payload[6u64] }
+/// UTC day of month (`1..=31`).
+@inline(always) pub fn NavPvtView.day(v: NavPvtView) -> u8 { v.payload[7u64] }
+/// UTC hour (`0..=23`).
+@inline(always) pub fn NavPvtView.hour(v: NavPvtView) -> u8 { v.payload[8u64] }
+/// UTC minute (`0..=59`).
+@inline(always) pub fn NavPvtView.min(v: NavPvtView) -> u8 { v.payload[9u64] }
+/// UTC second (`0..=60`).
+@inline(always) pub fn NavPvtView.sec(v: NavPvtView) -> u8 { v.payload[10u64] }
+/// Raw validity flags byte.
+@inline(always) pub fn NavPvtView.valid_raw(v: NavPvtView) -> u8 { v.payload[11u64] }
+@inline(always) pub fn NavPvtView.valid_date(v: NavPvtView) -> bool { (v.payload[11u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavPvtView.valid_time(v: NavPvtView) -> bool { (v.payload[11u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn NavPvtView.fully_resolved(v: NavPvtView) -> bool { (v.payload[11u64] & 0x04u8) != 0u8 }
+@inline(always) pub fn NavPvtView.valid_mag(v: NavPvtView) -> bool { (v.payload[11u64] & 0x08u8) != 0u8 }
+/// Time accuracy estimate (`ns`).
+@inline(always) pub fn NavPvtView.time_accuracy_ns(v: NavPvtView) -> u32 { std.bytes.load_u32_le(v.payload, 12u64) }
+/// Fraction of second (`ns`, `-1e9..1e9`).
+@inline(always) pub fn NavPvtView.nanosec(v: NavPvtView) -> i32 { read_i32_le(v.payload, 16u64) }
+@inline(always) pub fn NavPvtView.fix_type_raw(v: NavPvtView) -> u8 { v.payload[20u64] }
+@inline(always) pub fn NavPvtView.fix_type(v: NavPvtView) -> GnssFixType { GnssFixType.from_u8(v.payload[20u64]) }
+@inline(always) pub fn NavPvtView.flags_raw(v: NavPvtView) -> u8 { v.payload[21u64] }
+@inline(always) pub fn NavPvtView.gps_fix_ok(v: NavPvtView) -> bool { (v.payload[21u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavPvtView.diff_soln(v: NavPvtView) -> bool { (v.payload[21u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn NavPvtView.head_veh_valid(v: NavPvtView) -> bool { (v.payload[21u64] & 0x20u8) != 0u8 }
+@inline(always) pub fn NavPvtView.carr_soln(v: NavPvtView) -> CarrierSolutionStatus { CarrierSolutionStatus.from_bits(v.payload[21u64] >> 6u8) }
+@inline(always) pub fn NavPvtView.flags2_raw(v: NavPvtView) -> u8 { v.payload[22u64] }
+@inline(always) pub fn NavPvtView.confirmed_avai(v: NavPvtView) -> bool { (v.payload[22u64] & 0x20u8) != 0u8 }
+@inline(always) pub fn NavPvtView.confirmed_date(v: NavPvtView) -> bool { (v.payload[22u64] & 0x40u8) != 0u8 }
+@inline(always) pub fn NavPvtView.confirmed_time(v: NavPvtView) -> bool { (v.payload[22u64] & 0x80u8) != 0u8 }
+/// Number of satellites used in navigation solution.
+@inline(always) pub fn NavPvtView.num_satellites(v: NavPvtView) -> u8 { v.payload[23u64] }
+/// Raw longitude (`deg * 1e-7`).
+@inline(always) pub fn NavPvtView.lon_raw(v: NavPvtView) -> i32 { read_i32_le(v.payload, 24u64) }
+/// Raw latitude (`deg * 1e-7`).
+@inline(always) pub fn NavPvtView.lat_raw(v: NavPvtView) -> i32 { read_i32_le(v.payload, 28u64) }
+/// Height above ellipsoid (`mm`).
+@inline(always) pub fn NavPvtView.height_mm(v: NavPvtView) -> i32 { read_i32_le(v.payload, 32u64) }
+/// Height above mean sea level (`mm`).
+@inline(always) pub fn NavPvtView.height_msl_mm(v: NavPvtView) -> i32 { read_i32_le(v.payload, 36u64) }
+/// Horizontal accuracy estimate (`mm`).
+@inline(always) pub fn NavPvtView.h_acc_mm(v: NavPvtView) -> u32 { std.bytes.load_u32_le(v.payload, 40u64) }
+/// Vertical accuracy estimate (`mm`).
+@inline(always) pub fn NavPvtView.v_acc_mm(v: NavPvtView) -> u32 { std.bytes.load_u32_le(v.payload, 44u64) }
+/// NED north velocity (`mm/s`).
+@inline(always) pub fn NavPvtView.vel_north_mms(v: NavPvtView) -> i32 { read_i32_le(v.payload, 48u64) }
+/// NED east velocity (`mm/s`).
+@inline(always) pub fn NavPvtView.vel_east_mms(v: NavPvtView) -> i32 { read_i32_le(v.payload, 52u64) }
+/// NED down velocity (`mm/s`).
+@inline(always) pub fn NavPvtView.vel_down_mms(v: NavPvtView) -> i32 { read_i32_le(v.payload, 56u64) }
+/// 2D ground speed (`mm/s`).
+@inline(always) pub fn NavPvtView.g_speed_mms(v: NavPvtView) -> i32 { read_i32_le(v.payload, 60u64) }
+/// Heading of motion 2D (`deg * 1e-5`).
+@inline(always) pub fn NavPvtView.head_mot_raw(v: NavPvtView) -> i32 { read_i32_le(v.payload, 64u64) }
+/// Speed accuracy estimate (`mm/s`).
+@inline(always) pub fn NavPvtView.s_acc_mms(v: NavPvtView) -> u32 { std.bytes.load_u32_le(v.payload, 68u64) }
+/// Heading accuracy estimate (`deg * 1e-5`).
+@inline(always) pub fn NavPvtView.head_acc_raw(v: NavPvtView) -> u32 { std.bytes.load_u32_le(v.payload, 72u64) }
+/// Position DOP (`0.01`).
+@inline(always) pub fn NavPvtView.pdop_raw(v: NavPvtView) -> u16 { std.bytes.load_u16_le(v.payload, 76u64) }
+/// Additional flags byte (`flags3`, proto 27+).
+@inline(always) pub fn NavPvtView.flags3_raw(v: NavPvtView) -> u8 { v.payload[78u64] }
+@inline(always) pub fn NavPvtView.invalid_llh(v: NavPvtView) -> bool { (v.payload[78u64] & 0x01u8) != 0u8 }
+/// Heading of vehicle 2D (`deg * 1e-5`).
+@inline(always) pub fn NavPvtView.head_veh_raw(v: NavPvtView) -> i32 { read_i32_le(v.payload, 84u64) }
+/// Magnetic declination (`deg * 1e-2`).
+@inline(always) pub fn NavPvtView.mag_dec_raw(v: NavPvtView) -> i16 { read_i16_le(v.payload, 88u64) }
+/// Magnetic declination accuracy (`deg * 1e-2`).
+@inline(always) pub fn NavPvtView.mag_acc_raw(v: NavPvtView) -> u16 { std.bytes.load_u16_le(v.payload, 90u64) }
+
+/// Scaled floating-point convenience getters.
+@inline(always) pub fn NavPvtView.lon_deg(v: NavPvtView) -> f64 { v.lon_raw().to_f64() * 1.0e-7f64 }
+@inline(always) pub fn NavPvtView.lat_deg(v: NavPvtView) -> f64 { v.lat_raw().to_f64() * 1.0e-7f64 }
+@inline(always) pub fn NavPvtView.height_m(v: NavPvtView) -> f64 { v.height_mm().to_f64() * 1.0e-3f64 }
+@inline(always) pub fn NavPvtView.height_msl_m(v: NavPvtView) -> f64 { v.height_msl_mm().to_f64() * 1.0e-3f64 }
+@inline(always) pub fn NavPvtView.g_speed_ms(v: NavPvtView) -> f64 { v.g_speed_mms().to_f64() * 1.0e-3f64 }
+@inline(always) pub fn NavPvtView.head_mot_deg(v: NavPvtView) -> f64 { v.head_mot_raw().to_f64() * 1.0e-5f64 }
+@inline(always) pub fn NavPvtView.pdop(v: NavPvtView) -> f64 { v.pdop_raw().to_f64() * 1.0e-2f64 }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-VELECEF (0x01 0x11, 20 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-VELECEF` (`0x01 0x11`, 20B) payload.
+@derive(Copy)
+pub struct NavVelEcefView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-VELECEF` payload (must be exactly 20 bytes).
+@inline(always)
+pub fn NavVelEcefView.parse(payload: [u8]) -> NavVelEcefView fails { UbxError } {
+    if payload.len() != LEN_NAV_VELECEF {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_VELECEF,
+            expected: LEN_NAV_VELECEF,
+            actual: payload.len(),
+        }
+    }
+    NavVelEcefView { payload }
+}
+
+@inline(always) pub fn NavVelEcefView.raw_bytes(v: NavVelEcefView) -> [u8] { v.payload }
+@inline(always) pub fn NavVelEcefView.itow(v: NavVelEcefView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavVelEcefView.ecef_vx_cms(v: NavVelEcefView) -> i32 { read_i32_le(v.payload, 4u64) }
+@inline(always) pub fn NavVelEcefView.ecef_vy_cms(v: NavVelEcefView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavVelEcefView.ecef_vz_cms(v: NavVelEcefView) -> i32 { read_i32_le(v.payload, 12u64) }
+@inline(always) pub fn NavVelEcefView.s_acc_cms(v: NavVelEcefView) -> u32 { std.bytes.load_u32_le(v.payload, 16u64) }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-VELNED (0x01 0x12, 36 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-VELNED` (`0x01 0x12`, 36B) payload.
+@derive(Copy)
+pub struct NavVelNedView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-VELNED` payload (must be exactly 36 bytes).
+@inline(always)
+pub fn NavVelNedView.parse(payload: [u8]) -> NavVelNedView fails { UbxError } {
+    if payload.len() != LEN_NAV_VELNED {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_VELNED,
+            expected: LEN_NAV_VELNED,
+            actual: payload.len(),
+        }
+    }
+    NavVelNedView { payload }
+}
+
+@inline(always) pub fn NavVelNedView.raw_bytes(v: NavVelNedView) -> [u8] { v.payload }
+@inline(always) pub fn NavVelNedView.itow(v: NavVelNedView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavVelNedView.vel_north_cms(v: NavVelNedView) -> i32 { read_i32_le(v.payload, 4u64) }
+@inline(always) pub fn NavVelNedView.vel_east_cms(v: NavVelNedView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavVelNedView.vel_down_cms(v: NavVelNedView) -> i32 { read_i32_le(v.payload, 12u64) }
+@inline(always) pub fn NavVelNedView.speed_3d_cms(v: NavVelNedView) -> u32 { std.bytes.load_u32_le(v.payload, 16u64) }
+@inline(always) pub fn NavVelNedView.g_speed_cms(v: NavVelNedView) -> u32 { std.bytes.load_u32_le(v.payload, 20u64) }
+@inline(always) pub fn NavVelNedView.heading_raw(v: NavVelNedView) -> i32 { read_i32_le(v.payload, 24u64) }
+@inline(always) pub fn NavVelNedView.s_acc_cms(v: NavVelNedView) -> u32 { std.bytes.load_u32_le(v.payload, 28u64) }
+@inline(always) pub fn NavVelNedView.c_acc_raw(v: NavVelNedView) -> u32 { std.bytes.load_u32_le(v.payload, 32u64) }
+@inline(always) pub fn NavVelNedView.g_speed_ms(v: NavVelNedView) -> f64 { v.g_speed_cms().to_f64() * 1.0e-2f64 }
+@inline(always) pub fn NavVelNedView.heading_deg(v: NavVelNedView) -> f64 { v.heading_raw().to_f64() * 1.0e-5f64 }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-HPPOSECEF (0x01 0x13, 28 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-HPPOSECEF` (`0x01 0x13`, 28B) high-precision ECEF payload.
+@derive(Copy)
+pub struct NavHpPosEcefView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-HPPOSECEF` payload (must be exactly 28 bytes).
+@inline(always)
+pub fn NavHpPosEcefView.parse(payload: [u8]) -> NavHpPosEcefView fails { UbxError } {
+    if payload.len() != LEN_NAV_HPPOSECEF {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_HPPOSECEF,
+            expected: LEN_NAV_HPPOSECEF,
+            actual: payload.len(),
+        }
+    }
+    NavHpPosEcefView { payload }
+}
+
+@inline(always) pub fn NavHpPosEcefView.raw_bytes(v: NavHpPosEcefView) -> [u8] { v.payload }
+@inline(always) pub fn NavHpPosEcefView.version(v: NavHpPosEcefView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn NavHpPosEcefView.itow(v: NavHpPosEcefView) -> u32 { std.bytes.load_u32_le(v.payload, 4u64) }
+@inline(always) pub fn NavHpPosEcefView.ecef_x_cm(v: NavHpPosEcefView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavHpPosEcefView.ecef_y_cm(v: NavHpPosEcefView) -> i32 { read_i32_le(v.payload, 12u64) }
+@inline(always) pub fn NavHpPosEcefView.ecef_z_cm(v: NavHpPosEcefView) -> i32 { read_i32_le(v.payload, 16u64) }
+/// High-precision X component (`0.1 mm`, range `-99..=+99`).
+@inline(always) pub fn NavHpPosEcefView.ecef_x_hp_01mm(v: NavHpPosEcefView) -> i8 { read_i8(v.payload, 20u64) }
+/// High-precision Y component (`0.1 mm`, range `-99..=+99`).
+@inline(always) pub fn NavHpPosEcefView.ecef_y_hp_01mm(v: NavHpPosEcefView) -> i8 { read_i8(v.payload, 21u64) }
+/// High-precision Z component (`0.1 mm`, range `-99..=+99`).
+@inline(always) pub fn NavHpPosEcefView.ecef_z_hp_01mm(v: NavHpPosEcefView) -> i8 { read_i8(v.payload, 22u64) }
+@inline(always) pub fn NavHpPosEcefView.flags_raw(v: NavHpPosEcefView) -> u8 { v.payload[23u64] }
+@inline(always) pub fn NavHpPosEcefView.invalid_ecef(v: NavHpPosEcefView) -> bool { (v.payload[23u64] & 0x01u8) != 0u8 }
+/// Position accuracy estimate (`0.1 mm`).
+@inline(always) pub fn NavHpPosEcefView.p_acc_01mm(v: NavHpPosEcefView) -> u32 { std.bytes.load_u32_le(v.payload, 24u64) }
+/// Combined high-precision ECEF X (`m`).
+@inline(always) pub fn NavHpPosEcefView.ecef_x_m(v: NavHpPosEcefView) -> f64 {
+    v.ecef_x_cm().to_f64() * 1.0e-2f64 + v.ecef_x_hp_01mm().to_f64() * 1.0e-4f64
+}
+/// Combined high-precision ECEF Y (`m`).
+@inline(always) pub fn NavHpPosEcefView.ecef_y_m(v: NavHpPosEcefView) -> f64 {
+    v.ecef_y_cm().to_f64() * 1.0e-2f64 + v.ecef_y_hp_01mm().to_f64() * 1.0e-4f64
+}
+/// Combined high-precision ECEF Z (`m`).
+@inline(always) pub fn NavHpPosEcefView.ecef_z_m(v: NavHpPosEcefView) -> f64 {
+    v.ecef_z_cm().to_f64() * 1.0e-2f64 + v.ecef_z_hp_01mm().to_f64() * 1.0e-4f64
+}
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-HPPOSLLH (0x01 0x14, 36 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-HPPOSLLH` (`0x01 0x14`, 36B) high-precision geodetic payload.
+@derive(Copy)
+pub struct NavHpPosLlhView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-HPPOSLLH` payload (must be exactly 36 bytes).
+@inline(always)
+pub fn NavHpPosLlhView.parse(payload: [u8]) -> NavHpPosLlhView fails { UbxError } {
+    if payload.len() != LEN_NAV_HPPOSLLH {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_HPPOSLLH,
+            expected: LEN_NAV_HPPOSLLH,
+            actual: payload.len(),
+        }
+    }
+    NavHpPosLlhView { payload }
+}
+
+@inline(always) pub fn NavHpPosLlhView.raw_bytes(v: NavHpPosLlhView) -> [u8] { v.payload }
+@inline(always) pub fn NavHpPosLlhView.version(v: NavHpPosLlhView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn NavHpPosLlhView.flags_raw(v: NavHpPosLlhView) -> u8 { v.payload[3u64] }
+@inline(always) pub fn NavHpPosLlhView.invalid_llh(v: NavHpPosLlhView) -> bool { (v.payload[3u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavHpPosLlhView.itow(v: NavHpPosLlhView) -> u32 { std.bytes.load_u32_le(v.payload, 4u64) }
+@inline(always) pub fn NavHpPosLlhView.lon_raw(v: NavHpPosLlhView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavHpPosLlhView.lat_raw(v: NavHpPosLlhView) -> i32 { read_i32_le(v.payload, 12u64) }
+@inline(always) pub fn NavHpPosLlhView.height_mm(v: NavHpPosLlhView) -> i32 { read_i32_le(v.payload, 16u64) }
+@inline(always) pub fn NavHpPosLlhView.height_msl_mm(v: NavHpPosLlhView) -> i32 { read_i32_le(v.payload, 20u64) }
+/// High-precision longitude (`deg * 1e-9`, range `-99..=+99`).
+@inline(always) pub fn NavHpPosLlhView.lon_hp_raw(v: NavHpPosLlhView) -> i8 { read_i8(v.payload, 24u64) }
+/// High-precision latitude (`deg * 1e-9`, range `-99..=+99`).
+@inline(always) pub fn NavHpPosLlhView.lat_hp_raw(v: NavHpPosLlhView) -> i8 { read_i8(v.payload, 25u64) }
+/// High-precision height above ellipsoid (`0.1 mm`, range `-9..=+9`).
+@inline(always) pub fn NavHpPosLlhView.height_hp_01mm(v: NavHpPosLlhView) -> i8 { read_i8(v.payload, 26u64) }
+/// High-precision height above MSL (`0.1 mm`, range `-9..=+9`).
+@inline(always) pub fn NavHpPosLlhView.height_msl_hp_01mm(v: NavHpPosLlhView) -> i8 { read_i8(v.payload, 27u64) }
+/// Horizontal accuracy (`0.1 mm`).
+@inline(always) pub fn NavHpPosLlhView.h_acc_01mm(v: NavHpPosLlhView) -> u32 { std.bytes.load_u32_le(v.payload, 28u64) }
+/// Vertical accuracy (`0.1 mm`).
+@inline(always) pub fn NavHpPosLlhView.v_acc_01mm(v: NavHpPosLlhView) -> u32 { std.bytes.load_u32_le(v.payload, 32u64) }
+/// Combined high-precision longitude (`deg`).
+@inline(always) pub fn NavHpPosLlhView.lon_deg(v: NavHpPosLlhView) -> f64 {
+    v.lon_raw().to_f64() * 1.0e-7f64 + v.lon_hp_raw().to_f64() * 1.0e-9f64
+}
+/// Combined high-precision latitude (`deg`).
+@inline(always) pub fn NavHpPosLlhView.lat_deg(v: NavHpPosLlhView) -> f64 {
+    v.lat_raw().to_f64() * 1.0e-7f64 + v.lat_hp_raw().to_f64() * 1.0e-9f64
+}
+/// Combined high-precision height above MSL (`m`).
+@inline(always) pub fn NavHpPosLlhView.height_msl_m(v: NavHpPosLlhView) -> f64 {
+    v.height_msl_mm().to_f64() * 1.0e-3f64 + v.height_msl_hp_01mm().to_f64() * 1.0e-4f64
+}
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-TIMEGPS (0x01 0x20, 16 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-TIMEGPS` (`0x01 0x20`, 16B) payload.
+@derive(Copy)
+pub struct NavTimeGpsView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-TIMEGPS` payload (must be exactly 16 bytes).
+@inline(always)
+pub fn NavTimeGpsView.parse(payload: [u8]) -> NavTimeGpsView fails { UbxError } {
+    if payload.len() != LEN_NAV_TIMEGPS {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_TIMEGPS,
+            expected: LEN_NAV_TIMEGPS,
+            actual: payload.len(),
+        }
+    }
+    NavTimeGpsView { payload }
+}
+
+@inline(always) pub fn NavTimeGpsView.raw_bytes(v: NavTimeGpsView) -> [u8] { v.payload }
+@inline(always) pub fn NavTimeGpsView.itow(v: NavTimeGpsView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavTimeGpsView.ftow_ns(v: NavTimeGpsView) -> i32 { read_i32_le(v.payload, 4u64) }
+@inline(always) pub fn NavTimeGpsView.week(v: NavTimeGpsView) -> i16 { read_i16_le(v.payload, 8u64) }
+@inline(always) pub fn NavTimeGpsView.leap_s(v: NavTimeGpsView) -> i8 { read_i8(v.payload, 10u64) }
+@inline(always) pub fn NavTimeGpsView.valid_raw(v: NavTimeGpsView) -> u8 { v.payload[11u64] }
+@inline(always) pub fn NavTimeGpsView.valid_tow(v: NavTimeGpsView) -> bool { (v.payload[11u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavTimeGpsView.valid_wkn(v: NavTimeGpsView) -> bool { (v.payload[11u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn NavTimeGpsView.valid_leap_s(v: NavTimeGpsView) -> bool { (v.payload[11u64] & 0x04u8) != 0u8 }
+@inline(always) pub fn NavTimeGpsView.t_acc_ns(v: NavTimeGpsView) -> u32 { std.bytes.load_u32_le(v.payload, 12u64) }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-TIMEUTC (0x01 0x21, 20 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-TIMEUTC` (`0x01 0x21`, 20B) payload.
+@derive(Copy)
+pub struct NavTimeUtcView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-TIMEUTC` payload (must be exactly 20 bytes).
+@inline(always)
+pub fn NavTimeUtcView.parse(payload: [u8]) -> NavTimeUtcView fails { UbxError } {
+    if payload.len() != LEN_NAV_TIMEUTC {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_TIMEUTC,
+            expected: LEN_NAV_TIMEUTC,
+            actual: payload.len(),
+        }
+    }
+    NavTimeUtcView { payload }
+}
+
+@inline(always) pub fn NavTimeUtcView.raw_bytes(v: NavTimeUtcView) -> [u8] { v.payload }
+@inline(always) pub fn NavTimeUtcView.itow(v: NavTimeUtcView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavTimeUtcView.t_acc_ns(v: NavTimeUtcView) -> u32 { std.bytes.load_u32_le(v.payload, 4u64) }
+@inline(always) pub fn NavTimeUtcView.nanos(v: NavTimeUtcView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavTimeUtcView.year(v: NavTimeUtcView) -> u16 { std.bytes.load_u16_le(v.payload, 12u64) }
+@inline(always) pub fn NavTimeUtcView.month(v: NavTimeUtcView) -> u8 { v.payload[14u64] }
+@inline(always) pub fn NavTimeUtcView.day(v: NavTimeUtcView) -> u8 { v.payload[15u64] }
+@inline(always) pub fn NavTimeUtcView.hour(v: NavTimeUtcView) -> u8 { v.payload[16u64] }
+@inline(always) pub fn NavTimeUtcView.min(v: NavTimeUtcView) -> u8 { v.payload[17u64] }
+@inline(always) pub fn NavTimeUtcView.sec(v: NavTimeUtcView) -> u8 { v.payload[18u64] }
+@inline(always) pub fn NavTimeUtcView.valid_raw(v: NavTimeUtcView) -> u8 { v.payload[19u64] }
+@inline(always) pub fn NavTimeUtcView.valid_tow(v: NavTimeUtcView) -> bool { (v.payload[19u64] & 0x01u8) != 0u8 }
+@inline(always) pub fn NavTimeUtcView.valid_wkn(v: NavTimeUtcView) -> bool { (v.payload[19u64] & 0x02u8) != 0u8 }
+@inline(always) pub fn NavTimeUtcView.valid_utc(v: NavTimeUtcView) -> bool { (v.payload[19u64] & 0x04u8) != 0u8 }
+@inline(always) pub fn NavTimeUtcView.utc_standard_raw(v: NavTimeUtcView) -> u8 { (v.payload[19u64] >> 4u8) & 0x0Fu8 }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-CLOCK (0x01 0x22, 20 bytes)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over a `UBX-NAV-CLOCK` (`0x01 0x22`, 20B) payload.
+@derive(Copy)
+pub struct NavClockView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-CLOCK` payload (must be exactly 20 bytes).
+@inline(always)
+pub fn NavClockView.parse(payload: [u8]) -> NavClockView fails { UbxError } {
+    if payload.len() != LEN_NAV_CLOCK {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_CLOCK,
+            expected: LEN_NAV_CLOCK,
+            actual: payload.len(),
+        }
+    }
+    NavClockView { payload }
+}
+
+@inline(always) pub fn NavClockView.raw_bytes(v: NavClockView) -> [u8] { v.payload }
+@inline(always) pub fn NavClockView.itow(v: NavClockView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavClockView.clk_bias_ns(v: NavClockView) -> i32 { read_i32_le(v.payload, 4u64) }
+@inline(always) pub fn NavClockView.clk_drift_nss(v: NavClockView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavClockView.time_acc_ns(v: NavClockView) -> u32 { std.bytes.load_u32_le(v.payload, 12u64) }
+@inline(always) pub fn NavClockView.freq_acc_pss(v: NavClockView) -> u32 { std.bytes.load_u32_le(v.payload, 16u64) }
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-SAT (0x01 0x35, 8 + N * 12 bytes) + Zero-Alloc `NavSatItemIter`
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over one 12-byte satellite entry inside `UBX-NAV-SAT`.
+@derive(Copy)
+pub struct NavSatItemView {
+    priv entry: [u8],
+}
+
+@inline(always) pub fn NavSatItemView.raw_bytes(v: NavSatItemView) -> [u8] { v.entry }
+@inline(always) pub fn NavSatItemView.gnss_id_raw(v: NavSatItemView) -> u8 { v.entry[0u64] }
+@inline(always) pub fn NavSatItemView.gnss_id(v: NavSatItemView) -> GnssId { GnssId.from_u8(v.entry[0u64]) }
+@inline(always) pub fn NavSatItemView.sv_id(v: NavSatItemView) -> u8 { v.entry[1u64] }
+/// Carrier-to-noise density ratio (`dBHz`).
+@inline(always) pub fn NavSatItemView.cno(v: NavSatItemView) -> u8 { v.entry[2u64] }
+/// Elevation (`deg`, `-90..=+90`).
+@inline(always) pub fn NavSatItemView.elev(v: NavSatItemView) -> i8 { read_i8(v.entry, 3u64) }
+/// Azimuth (`deg`, `0..=360`).
+@inline(always) pub fn NavSatItemView.azim(v: NavSatItemView) -> i16 { read_i16_le(v.entry, 4u64) }
+/// Pseudorange residual (`0.1 m`).
+@inline(always) pub fn NavSatItemView.pr_res(v: NavSatItemView) -> i16 { read_i16_le(v.entry, 6u64) }
+@inline(always) pub fn NavSatItemView.flags_raw(v: NavSatItemView) -> u32 { std.bytes.load_u32_le(v.entry, 8u64) }
+@inline(always) pub fn NavSatItemView.quality_ind(v: NavSatItemView) -> NavSatQualityIndicator {
+    NavSatQualityIndicator.from_bits((v.flags_raw() & 0x07u32).to_u8())
+}
+@inline(always) pub fn NavSatItemView.sv_used(v: NavSatItemView) -> bool { ((v.flags_raw() >> 3u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.health(v: NavSatItemView) -> NavSatHealth {
+    NavSatHealth.from_bits(((v.flags_raw() >> 4u32) & 0x03u32).to_u8())
+}
+@inline(always) pub fn NavSatItemView.diff_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 6u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.smoothed(v: NavSatItemView) -> bool { ((v.flags_raw() >> 7u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.orbit_source(v: NavSatItemView) -> NavSatOrbitSource {
+    NavSatOrbitSource.from_bits(((v.flags_raw() >> 8u32) & 0x07u32).to_u8())
+}
+@inline(always) pub fn NavSatItemView.eph_avail(v: NavSatItemView) -> bool { ((v.flags_raw() >> 11u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.alm_avail(v: NavSatItemView) -> bool { ((v.flags_raw() >> 12u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.sbas_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 16u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.rtcm_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 17u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.slas_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 18u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.spartn_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 19u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.pr_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 20u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.cr_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 21u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavSatItemView.do_corr(v: NavSatItemView) -> bool { ((v.flags_raw() >> 22u32) & 1u32) != 0u32 }
+
+/// Zero-allocation `@derive(Copy)` iterator over satellite blocks in `NavSatView`.
+@derive(Copy)
+pub struct NavSatItemIter {
+    priv items: [u8],
+    priv offset: u64,
+}
+
+/// Yield the next 12-byte `NavSatItemView`, or `.None` when exhausted.
+@inline(always)
+pub fn NavSatItemIter.next(mut it: NavSatItemIter) -> Option<NavSatItemView> {
+    if it.offset + LEN_NAV_SAT_ITEM <= it.items.len() {
+        let start: u64 = it.offset
+        it.offset = start + LEN_NAV_SAT_ITEM
+        .Some(NavSatItemView { entry: it.items[start..it.offset] })
+    } else {
+        .None
+    }
+}
+
+/// Zero-copy view over a `UBX-NAV-SAT` (`0x01 0x35`, `8 + N*12`B) payload.
+@derive(Copy)
+pub struct NavSatView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-SAT` payload (`len >= 8` and `(len - 8) % 12 == 0`).
+@inline(always)
+pub fn NavSatView.parse(payload: [u8]) -> NavSatView fails { UbxError } {
+    let n: u64 = payload.len()
+    if n < LEN_NAV_SAT_HEADER {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_SAT,
+            expected: LEN_NAV_SAT_HEADER,
+            actual: n,
+        }
+    }
+    let body_len: u64 = n - LEN_NAV_SAT_HEADER
+    if body_len % LEN_NAV_SAT_ITEM != 0u64 {
+        let expected: u64 = LEN_NAV_SAT_HEADER + payload[5u64].to_u64() * LEN_NAV_SAT_ITEM
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_SAT,
+            expected,
+            actual: n,
+        }
+    }
+    NavSatView { payload }
+}
+
+@inline(always) pub fn NavSatView.raw_bytes(v: NavSatView) -> [u8] { v.payload }
+@inline(always) pub fn NavSatView.itow(v: NavSatView) -> u32 { std.bytes.load_u32_le(v.payload, 0u64) }
+@inline(always) pub fn NavSatView.version(v: NavSatView) -> u8 { v.payload[4u64] }
+@inline(always) pub fn NavSatView.num_svs(v: NavSatView) -> u8 { v.payload[5u64] }
+/// Number of 12-byte SV entries physically present in the payload.
+@inline(always) pub fn NavSatView.sv_count(v: NavSatView) -> u64 {
+    (v.payload.len() - LEN_NAV_SAT_HEADER) / LEN_NAV_SAT_ITEM
+}
+/// Random-access `idx`-th satellite entry (`0`-based), or `.None` if out of bounds.
+@inline(always) pub fn NavSatView.sv_at(v: NavSatView, idx: u64) -> Option<NavSatItemView> {
+    let start: u64 = LEN_NAV_SAT_HEADER + idx * LEN_NAV_SAT_ITEM
+    if start + LEN_NAV_SAT_ITEM <= v.payload.len() {
+        .Some(NavSatItemView { entry: v.payload[start..start + LEN_NAV_SAT_ITEM] })
+    } else {
+        .None
+    }
+}
+/// Create a zero-alloc `NavSatItemIter` over every satellite entry in this packet.
+@inline(always) pub fn NavSatView.svs(v: NavSatView) -> NavSatItemIter {
+    NavSatItemIter {
+        items: v.payload[LEN_NAV_SAT_HEADER..v.payload.len()],
+        offset: 0u64,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UBX-NAV-RELPOSNED (0x01 0x3C, 40 bytes v0 [proto 23] or 64 bytes v1 [proto 27+])
+// ---------------------------------------------------------------------------
+
+/// Zero-copy view over `UBX-NAV-RELPOSNED` (`0x01 0x3C`), supporting both
+/// 40-byte v0 (u-blox 8 / proto 23) and 64-byte v1 (F9P / proto 27+) layouts.
+@derive(Copy)
+pub struct NavRelPosNedView {
+    priv payload: [u8],
+}
+
+/// Validate and wrap a `UBX-NAV-RELPOSNED` payload (must be `40` or `64` bytes).
+@inline(always)
+pub fn NavRelPosNedView.parse(payload: [u8]) -> NavRelPosNedView fails { UbxError } {
+    let n: u64 = payload.len()
+    if n != LEN_NAV_RELPOSNED_V0 && n != LEN_NAV_RELPOSNED_V1 {
+        fail .InvalidPayloadLength {
+            msg_class: CLASS_NAV,
+            msg_id: MSG_NAV_RELPOSNED,
+            expected: LEN_NAV_RELPOSNED_V1,
+            actual: n,
+        }
+    }
+    NavRelPosNedView { payload }
+}
+
+@inline(always) pub fn NavRelPosNedView.raw_bytes(v: NavRelPosNedView) -> [u8] { v.payload }
+/// Returns `true` for the 64-byte v1 (proto 27+) layout with length & heading fields.
+@inline(always) pub fn NavRelPosNedView.is_v1(v: NavRelPosNedView) -> bool { v.payload.len() == LEN_NAV_RELPOSNED_V1 }
+@inline(always) pub fn NavRelPosNedView.version(v: NavRelPosNedView) -> u8 { v.payload[0u64] }
+@inline(always) pub fn NavRelPosNedView.ref_station_id(v: NavRelPosNedView) -> u16 { std.bytes.load_u16_le(v.payload, 2u64) }
+@inline(always) pub fn NavRelPosNedView.itow(v: NavRelPosNedView) -> u32 { std.bytes.load_u32_le(v.payload, 4u64) }
+@inline(always) pub fn NavRelPosNedView.rel_pos_n_cm(v: NavRelPosNedView) -> i32 { read_i32_le(v.payload, 8u64) }
+@inline(always) pub fn NavRelPosNedView.rel_pos_e_cm(v: NavRelPosNedView) -> i32 { read_i32_le(v.payload, 12u64) }
+@inline(always) pub fn NavRelPosNedView.rel_pos_d_cm(v: NavRelPosNedView) -> i32 { read_i32_le(v.payload, 16u64) }
+/// Baseline length (`cm`, v1 64B only).
+@inline(always) pub fn NavRelPosNedView.rel_pos_length_cm(v: NavRelPosNedView) -> Option<i32> {
+    if v.is_v1() { .Some(read_i32_le(v.payload, 20u64)) } else { .None }
+}
+/// Baseline heading (`deg * 1e-5`, v1 64B only).
+@inline(always) pub fn NavRelPosNedView.rel_pos_heading_raw(v: NavRelPosNedView) -> Option<i32> {
+    if v.is_v1() { .Some(read_i32_le(v.payload, 24u64)) } else { .None }
+}
+@inline(always) pub fn NavRelPosNedView.rel_pos_hp_n_01mm(v: NavRelPosNedView) -> i8 {
+    if v.is_v1() { read_i8(v.payload, 32u64) } else { read_i8(v.payload, 20u64) }
+}
+@inline(always) pub fn NavRelPosNedView.rel_pos_hp_e_01mm(v: NavRelPosNedView) -> i8 {
+    if v.is_v1() { read_i8(v.payload, 33u64) } else { read_i8(v.payload, 21u64) }
+}
+@inline(always) pub fn NavRelPosNedView.rel_pos_hp_d_01mm(v: NavRelPosNedView) -> i8 {
+    if v.is_v1() { read_i8(v.payload, 34u64) } else { read_i8(v.payload, 22u64) }
+}
+@inline(always) pub fn NavRelPosNedView.rel_pos_hp_length_01mm(v: NavRelPosNedView) -> Option<i8> {
+    if v.is_v1() { .Some(read_i8(v.payload, 35u64)) } else { .None }
+}
+@inline(always) pub fn NavRelPosNedView.acc_n_01mm(v: NavRelPosNedView) -> u32 {
+    if v.is_v1() { std.bytes.load_u32_le(v.payload, 36u64) } else { std.bytes.load_u32_le(v.payload, 24u64) }
+}
+@inline(always) pub fn NavRelPosNedView.acc_e_01mm(v: NavRelPosNedView) -> u32 {
+    if v.is_v1() { std.bytes.load_u32_le(v.payload, 40u64) } else { std.bytes.load_u32_le(v.payload, 28u64) }
+}
+@inline(always) pub fn NavRelPosNedView.acc_d_01mm(v: NavRelPosNedView) -> u32 {
+    if v.is_v1() { std.bytes.load_u32_le(v.payload, 44u64) } else { std.bytes.load_u32_le(v.payload, 32u64) }
+}
+@inline(always) pub fn NavRelPosNedView.acc_length_01mm(v: NavRelPosNedView) -> Option<u32> {
+    if v.is_v1() { .Some(std.bytes.load_u32_le(v.payload, 48u64)) } else { .None }
+}
+@inline(always) pub fn NavRelPosNedView.acc_heading_raw(v: NavRelPosNedView) -> Option<u32> {
+    if v.is_v1() { .Some(std.bytes.load_u32_le(v.payload, 52u64)) } else { .None }
+}
+@inline(always) pub fn NavRelPosNedView.flags_raw(v: NavRelPosNedView) -> u32 {
+    if v.is_v1() { std.bytes.load_u32_le(v.payload, 60u64) } else { std.bytes.load_u32_le(v.payload, 36u64) }
+}
+@inline(always) pub fn NavRelPosNedView.gnss_fix_ok(v: NavRelPosNedView) -> bool { (v.flags_raw() & 0x01u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.diff_soln(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 1u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.rel_pos_valid(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 2u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.carr_soln(v: NavRelPosNedView) -> CarrierSolutionStatus {
+    CarrierSolutionStatus.from_bits(((v.flags_raw() >> 3u32) & 0x03u32).to_u8())
+}
+@inline(always) pub fn NavRelPosNedView.is_moving(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 5u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.ref_pos_miss(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 6u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.ref_obs_miss(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 7u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.rel_pos_heading_valid(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 8u32) & 1u32) != 0u32 }
+@inline(always) pub fn NavRelPosNedView.rel_pos_normalized(v: NavRelPosNedView) -> bool { ((v.flags_raw() >> 9u32) & 1u32) != 0u32 }

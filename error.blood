@@ -1,0 +1,491 @@
+/// Zero-allocation error taxonomy (`UbxError`), u-blox UBX wire constants,
+/// GNSS domain enums (`GnssId`, `GnssFixType`, `CarrierSolutionStatus`,
+/// `TimeReference`, `AntennaStatus`, `AntennaPower`, `JammingState`,
+/// `NavSatQualityIndicator`, `NavSatHealth`, `NavSatOrbitSource`), and
+/// little-endian scalar / C-string helpers shared across `ublox_ubx`.
+namespace ublox_ubx
+
+// ---------------------------------------------------------------------------
+// UBX Framing & Protocol Constants (u-blox Interface Description §32.4)
+// ---------------------------------------------------------------------------
+
+/// First UBX synchronization byte (`0xB5`, ISO-8859-1 'µ').
+pub const UBX_SYNC_1: u8 = 0xB5u8
+/// Second UBX synchronization byte (`0x62`, ASCII 'b').
+pub const UBX_SYNC_2: u8 = 0x62u8
+/// Fixed UBX header size: `sync1 (1) + sync2 (1) + class (1) + id (1) + len (2)`.
+pub const UBX_HEADER_LEN: u64 = 6u64
+/// Fixed UBX Fletcher-8 checksum trailer size: `ck_a (1) + ck_b (1)`.
+pub const UBX_CHECKSUM_LEN: u64 = 2u64
+/// Fixed total per-frame framing overhead (`6`B header + `2`B checksum).
+pub const UBX_OVERHEAD: u64 = 8u64
+/// Default maximum accepted payload length for stream-resync scanning.
+pub const DEFAULT_MAX_PAYLOAD_LEN: u16 = 16_384u16
+
+// ---------------------------------------------------------------------------
+// UBX Message Classes
+// ---------------------------------------------------------------------------
+
+/// Navigation Results Messages: Position, Speed, Time, Acc, Heading, DOP, SVs used.
+pub const CLASS_NAV: u8 = 0x01u8
+/// Receiver Manager Messages: Satellite Status, Pseudo-Range & Carrier-Phase Raw.
+pub const CLASS_RXM: u8 = 0x02u8
+/// Information Messages: Printf-Style Messages, with IDs such as Error, Warning, Notice.
+pub const CLASS_INF: u8 = 0x04u8
+/// Ack/Nak Messages: Acknowledge or Reject messages to UBX-CFG input messages.
+pub const CLASS_ACK: u8 = 0x05u8
+/// Configuration Input Messages: Configure the receiver.
+pub const CLASS_CFG: u8 = 0x06u8
+/// Firmware Update Messages: Memory/Flash erase/write, Reboot, Flash identification.
+pub const CLASS_UPD: u8 = 0x09u8
+/// Monitoring Messages: Communication Status, CPU Load, Stack Usage, Task Status.
+pub const CLASS_MON: u8 = 0x0Au8
+/// AssistNow Aiding Messages: Ephemeris, Almanac, other A-GPS data input.
+pub const CLASS_AID: u8 = 0x0Bu8
+/// Timing Messages: Time Pulse Output, Time Mark Results.
+pub const CLASS_TIM: u8 = 0x0Du8
+/// External Sensor Fusion Messages: External Sensor Measurements and Status.
+pub const CLASS_ESF: u8 = 0x10u8
+/// Multiple GNSS Assistance Messages: Assistance data for various GNSS.
+pub const CLASS_MGA: u8 = 0x13u8
+/// Logging Messages: Log creation, deletion, info and retrieval.
+pub const CLASS_LOG: u8 = 0x21u8
+/// Security Feature Messages.
+pub const CLASS_SEC: u8 = 0x27u8
+/// High Rate Navigation Results Messages.
+pub const CLASS_HNR: u8 = 0x28u8
+
+// ---------------------------------------------------------------------------
+// UBX Message IDs (NAV, RXM, ACK, CFG, MON, TIM)
+// ---------------------------------------------------------------------------
+
+pub const MSG_NAV_POSECEF: u8 = 0x01u8
+pub const MSG_NAV_POSLLH: u8 = 0x02u8
+pub const MSG_NAV_STATUS: u8 = 0x03u8
+pub const MSG_NAV_DOP: u8 = 0x04u8
+pub const MSG_NAV_SOL: u8 = 0x06u8
+pub const MSG_NAV_PVT: u8 = 0x07u8
+pub const MSG_NAV_VELECEF: u8 = 0x11u8
+pub const MSG_NAV_VELNED: u8 = 0x12u8
+pub const MSG_NAV_HPPOSECEF: u8 = 0x13u8
+pub const MSG_NAV_HPPOSLLH: u8 = 0x14u8
+pub const MSG_NAV_TIMEGPS: u8 = 0x20u8
+pub const MSG_NAV_TIMEUTC: u8 = 0x21u8
+pub const MSG_NAV_CLOCK: u8 = 0x22u8
+pub const MSG_NAV_SAT: u8 = 0x35u8
+pub const MSG_NAV_RELPOSNED: u8 = 0x3Cu8
+
+pub const MSG_RXM_RAWX: u8 = 0x15u8
+pub const MSG_RXM_RTCM: u8 = 0x32u8
+
+pub const MSG_ACK_NAK: u8 = 0x00u8
+pub const MSG_ACK_ACK: u8 = 0x01u8
+
+pub const MSG_CFG_MSG: u8 = 0x01u8
+pub const MSG_CFG_RATE: u8 = 0x08u8
+
+pub const MSG_MON_VER: u8 = 0x04u8
+pub const MSG_MON_HW: u8 = 0x09u8
+
+pub const MSG_TIM_TP: u8 = 0x01u8
+pub const MSG_TIM_TM2: u8 = 0x03u8
+
+// ---------------------------------------------------------------------------
+// Fixed & Header Payload Lengths
+// ---------------------------------------------------------------------------
+
+pub const LEN_NAV_POSECEF: u64 = 20u64
+pub const LEN_NAV_POSLLH: u64 = 28u64
+pub const LEN_NAV_STATUS: u64 = 16u64
+pub const LEN_NAV_DOP: u64 = 18u64
+pub const LEN_NAV_SOL: u64 = 52u64
+pub const LEN_NAV_PVT: u64 = 92u64
+pub const LEN_NAV_VELECEF: u64 = 20u64
+pub const LEN_NAV_VELNED: u64 = 36u64
+pub const LEN_NAV_HPPOSECEF: u64 = 28u64
+pub const LEN_NAV_HPPOSLLH: u64 = 36u64
+pub const LEN_NAV_TIMEGPS: u64 = 16u64
+pub const LEN_NAV_TIMEUTC: u64 = 20u64
+pub const LEN_NAV_CLOCK: u64 = 20u64
+pub const LEN_NAV_SAT_HEADER: u64 = 8u64
+pub const LEN_NAV_SAT_ITEM: u64 = 12u64
+pub const LEN_NAV_RELPOSNED_V0: u64 = 40u64
+pub const LEN_NAV_RELPOSNED_V1: u64 = 64u64
+pub const LEN_RXM_RAWX_HEADER: u64 = 16u64
+pub const LEN_RXM_RAWX_MEAS: u64 = 32u64
+pub const LEN_RXM_RTCM: u64 = 8u64
+pub const LEN_ACK: u64 = 2u64
+pub const LEN_CFG_RATE: u64 = 6u64
+pub const LEN_CFG_MSG_POLL: u64 = 2u64
+pub const LEN_CFG_MSG_SINGLE: u64 = 3u64
+pub const LEN_CFG_MSG_ALL: u64 = 8u64
+pub const LEN_MON_VER_HEADER: u64 = 40u64
+pub const LEN_MON_VER_EXT: u64 = 30u64
+pub const LEN_MON_HW: u64 = 60u64
+pub const LEN_TIM_TP: u64 = 16u64
+pub const LEN_TIM_TM2: u64 = 28u64
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation Error Taxonomy
+// ---------------------------------------------------------------------------
+
+/// Typed `@derive(Copy, Eq, Show)` error enum for UBX framing, checksum
+/// verification, typed packet decoding, and slice encoding.
+@derive(Copy, Eq, Show)
+pub enum UbxError {
+    /// Input ended before the required number of bytes was available.
+    Truncated { pub needed: u64, pub available: u64 }
+    /// Leading two bytes did not match UBX sync markers `0xB5 0x62`.
+    BadSync { pub byte0: u8, pub byte1: u8 }
+    /// Fletcher-8 checksum (`CK_A`, `CK_B`) did not match the frame contents.
+    BadChecksum {
+        pub expected_a: u8,
+        pub expected_b: u8,
+        pub actual_a: u8,
+        pub actual_b: u8,
+    }
+    /// Packet payload length did not match the specification for `(msg_class, msg_id)`.
+    InvalidPayloadLength {
+        pub msg_class: u8,
+        pub msg_id: u8,
+        pub expected: u64,
+        pub actual: u64,
+    }
+    /// A payload field failed semantic or structural validation (e.g. non-NUL or invalid UTF-8 in `MON-VER`).
+    InvalidField {
+        pub msg_class: u8,
+        pub msg_id: u8,
+        pub offset: u64,
+    }
+    /// `(msg_class, msg_id)` is not a known typed packet variant.
+    UnknownPacket { pub msg_class: u8, pub msg_id: u8 }
+    /// Caller-supplied destination slice is too small for the encoded UBX frame.
+    BufferTooSmall { pub needed: u64, pub available: u64 }
+    /// Payload length exceeds the 16-bit UBX maximum (`65535` bytes).
+    PayloadTooLarge { pub length: u64 }
+}
+
+// ---------------------------------------------------------------------------
+// Shared GNSS Domain Enums (`@derive(Copy, Eq, Show)`)
+// ---------------------------------------------------------------------------
+
+/// GNSS constellation identifier (`gnssId` in `NAV-SAT`, `RXM-RAWX`, etc.).
+@derive(Copy, Eq, Show)
+pub enum GnssId {
+    Gps
+    Sbas
+    Galileo
+    BeiDou
+    Imes
+    Qzss
+    Glonass
+    NavIc
+    Unknown { pub raw: u8 }
+}
+
+/// Convert a raw u-blox `gnssId` byte into `GnssId`.
+@inline(always)
+pub fn GnssId.from_u8(raw: u8) -> GnssId {
+    match raw {
+        0u8 => .Gps,
+        1u8 => .Sbas,
+        2u8 => .Galileo,
+        3u8 => .BeiDou,
+        4u8 => .Imes,
+        5u8 => .Qzss,
+        6u8 => .Glonass,
+        7u8 => .NavIc,
+        _ => .Unknown { raw },
+    }
+}
+
+/// Convert `GnssId` back to its raw u-blox wire byte.
+@inline(always)
+pub fn GnssId.to_u8(g: GnssId) -> u8 {
+    match g {
+        .Gps => 0u8,
+        .Sbas => 1u8,
+        .Galileo => 2u8,
+        .BeiDou => 3u8,
+        .Imes => 4u8,
+        .Qzss => 5u8,
+        .Glonass => 6u8,
+        .NavIc => 7u8,
+        .Unknown { raw } => raw,
+    }
+}
+
+/// GNSS fix type (`fixType` / `gpsFix` in `NAV-PVT`, `NAV-STATUS`, `NAV-SOL`).
+@derive(Copy, Eq, Show)
+pub enum GnssFixType {
+    NoFix
+    DeadReckoningOnly
+    Fix2D
+    Fix3D
+    GnssPlusDeadReckoning
+    TimeOnlyFix
+    Reserved { pub raw: u8 }
+}
+
+/// Convert a raw u-blox fix type byte into `GnssFixType`.
+@inline(always)
+pub fn GnssFixType.from_u8(raw: u8) -> GnssFixType {
+    match raw {
+        0u8 => .NoFix,
+        1u8 => .DeadReckoningOnly,
+        2u8 => .Fix2D,
+        3u8 => .Fix3D,
+        4u8 => .GnssPlusDeadReckoning,
+        5u8 => .TimeOnlyFix,
+        _ => .Reserved { raw },
+    }
+}
+
+/// Convert `GnssFixType` back to its raw u-blox wire byte.
+@inline(always)
+pub fn GnssFixType.to_u8(f: GnssFixType) -> u8 {
+    match f {
+        .NoFix => 0u8,
+        .DeadReckoningOnly => 1u8,
+        .Fix2D => 2u8,
+        .Fix3D => 3u8,
+        .GnssPlusDeadReckoning => 4u8,
+        .TimeOnlyFix => 5u8,
+        .Reserved { raw } => raw,
+    }
+}
+
+/// Carrier-phase range solution status (`carrSoln` in `NAV-PVT` & `NAV-RELPOSNED`).
+@derive(Copy, Eq, Show)
+pub enum CarrierSolutionStatus {
+    None
+    Float
+    Fixed
+    Reserved { pub raw: u8 }
+}
+
+/// Decode a 2-bit `carrSoln` field into `CarrierSolutionStatus`.
+@inline(always)
+pub fn CarrierSolutionStatus.from_bits(bits: u8) -> CarrierSolutionStatus {
+    match bits & 0x03u8 {
+        0u8 => .None,
+        1u8 => .Float,
+        2u8 => .Fixed,
+        raw => .Reserved { raw },
+    }
+}
+
+/// Alignment to reference time (`timeRef` in `CFG-RATE`).
+@derive(Copy, Eq, Show)
+pub enum TimeReference {
+    Utc
+    Gps
+    Glonass
+    BeiDou
+    Galileo
+    Unknown { pub raw: u16 }
+}
+
+/// Decode a raw `timeRef` `u16` into `TimeReference`.
+@inline(always)
+pub fn TimeReference.from_u16(raw: u16) -> TimeReference {
+    match raw {
+        0u16 => .Utc,
+        1u16 => .Gps,
+        2u16 => .Glonass,
+        3u16 => .BeiDou,
+        4u16 => .Galileo,
+        _ => .Unknown { raw },
+    }
+}
+
+/// Convert `TimeReference` back to its raw `u16` wire value.
+@inline(always)
+pub fn TimeReference.to_u16(r: TimeReference) -> u16 {
+    match r {
+        .Utc => 0u16,
+        .Gps => 1u16,
+        .Glonass => 2u16,
+        .BeiDou => 3u16,
+        .Galileo => 4u16,
+        .Unknown { raw } => raw,
+    }
+}
+
+/// Antenna supervisor state machine status (`aStatus` in `MON-HW`).
+@derive(Copy, Eq, Show)
+pub enum AntennaStatus {
+    Init
+    DontKnow
+    Ok
+    Short
+    Open
+    Reserved { pub raw: u8 }
+}
+
+/// Decode raw `aStatus` byte.
+@inline(always)
+pub fn AntennaStatus.from_u8(raw: u8) -> AntennaStatus {
+    match raw {
+        0u8 => .Init,
+        1u8 => .DontKnow,
+        2u8 => .Ok,
+        3u8 => .Short,
+        4u8 => .Open,
+        _ => .Reserved { raw },
+    }
+}
+
+/// Antenna power status (`aPower` in `MON-HW`).
+@derive(Copy, Eq, Show)
+pub enum AntennaPower {
+    Off
+    On
+    DontKnow
+    Reserved { pub raw: u8 }
+}
+
+/// Decode raw `aPower` byte.
+@inline(always)
+pub fn AntennaPower.from_u8(raw: u8) -> AntennaPower {
+    match raw {
+        0u8 => .Off,
+        1u8 => .On,
+        2u8 => .DontKnow,
+        _ => .Reserved { raw },
+    }
+}
+
+/// Jamming / interference monitor state (`MON-HW` flags bits 3..2).
+@derive(Copy, Eq, Show)
+pub enum JammingState {
+    Unknown
+    Ok
+    Warning
+    Critical
+}
+
+/// Decode 2-bit jamming state field.
+@inline(always)
+pub fn JammingState.from_bits(bits: u8) -> JammingState {
+    match bits & 0x03u8 {
+        0u8 => .Unknown,
+        1u8 => .Ok,
+        2u8 => .Warning,
+        _ => .Critical,
+    }
+}
+
+/// Signal quality indicator (`NAV-SAT` SV flags bits 2..0).
+@derive(Copy, Eq, Show)
+pub enum NavSatQualityIndicator {
+    NoSignal
+    Searching
+    SignalAcquired
+    SignalDetected
+    CodeLock
+    CarrierLock { pub level: u8 }
+}
+
+/// Decode 3-bit signal quality indicator.
+@inline(always)
+pub fn NavSatQualityIndicator.from_bits(bits: u8) -> NavSatQualityIndicator {
+    match bits & 0x07u8 {
+        0u8 => .NoSignal,
+        1u8 => .Searching,
+        2u8 => .SignalAcquired,
+        3u8 => .SignalDetected,
+        4u8 => .CodeLock,
+        lvl => .CarrierLock { level: lvl },
+    }
+}
+
+/// Satellite health (`NAV-SAT` SV flags bits 5..4).
+@derive(Copy, Eq, Show)
+pub enum NavSatHealth {
+    Healthy
+    Unhealthy
+    Unknown { pub raw: u8 }
+}
+
+/// Decode 2-bit satellite health field.
+@inline(always)
+pub fn NavSatHealth.from_bits(bits: u8) -> NavSatHealth {
+    match bits & 0x03u8 {
+        1u8 => .Healthy,
+        2u8 => .Unhealthy,
+        raw => .Unknown { raw },
+    }
+}
+
+/// Orbit source (`NAV-SAT` SV flags bits 10..8).
+@derive(Copy, Eq, Show)
+pub enum NavSatOrbitSource {
+    NoInfoAvailable
+    Ephemeris
+    Almanac
+    AssistNowOffline
+    AssistNowAutonomous
+    Other { pub raw: u8 }
+}
+
+/// Decode 3-bit orbit source field.
+@inline(always)
+pub fn NavSatOrbitSource.from_bits(bits: u8) -> NavSatOrbitSource {
+    match bits & 0x07u8 {
+        0u8 => .NoInfoAvailable,
+        1u8 => .Ephemeris,
+        2u8 => .Almanac,
+        3u8 => .AssistNowOffline,
+        4u8 => .AssistNowAutonomous,
+        raw => .Other { raw },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internal Little-Endian Scalar & C-String Helpers (`0` alloc)
+// ---------------------------------------------------------------------------
+
+@inline(always)
+priv fn read_i8(data: [u8], at: u64) -> i8 {
+    data[at].to_i8()
+}
+
+@inline(always)
+priv fn read_i16_le(data: [u8], at: u64) -> i16 {
+    std.bytes.load_u16_le(data, at).to_i16()
+}
+
+@inline(always)
+priv fn read_i32_le(data: [u8], at: u64) -> i32 {
+    std.bytes.load_u32_le(data, at).to_i32()
+}
+
+@inline(always)
+priv fn read_f32_le(data: [u8], at: u64) -> f32 {
+    std.f32.from_bits(std.bytes.load_u32_le(data, at))
+}
+
+@inline(always)
+priv fn read_f64_le(data: [u8], at: u64) -> f64 {
+    std.f64.from_bits(std.bytes.load_u64_le(data, at))
+}
+
+/// Validate a fixed-width NUL-terminated UTF-8 field (`MON-VER` 30B / 10B slot).
+@inline(always)
+priv fn is_valid_cstr(slot: [u8]) -> bool {
+    let n: u64 = slot.len()
+    let z: u64 = std.bytes.find_byte(slot, 0u64, n, 0u8)
+    if z >= n {
+        return false
+    }
+    std.bytes.is_valid_utf8(slot[0u64..z])
+}
+
+/// Return the slice before the first NUL byte in `slot` (or full `slot` if none).
+@inline(always)
+priv fn cstr_bytes(slot: [u8]) -> [u8] {
+    let n: u64 = slot.len()
+    let z: u64 = std.bytes.find_byte(slot, 0u64, n, 0u8)
+    slot[0u64..z]
+}

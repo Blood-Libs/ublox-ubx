@@ -1,0 +1,1345 @@
+/// Canonical u-blox UBX binary frame writers:
+/// - Zero-allocation `SliceUbxWriter` targeting a caller-provided `mut [u8]`
+///   slice (proven under `@budget(max_heap_allocs: 0)`).
+/// - Growable `UbxWriter` backed by `std.bytes.Bytes` producing byte-identical
+///   UBX frames with automatic sync `0xB5 0x62`, 16-bit LE payload length, and
+///   Fletcher-8 checksums.
+namespace ublox_ubx
+
+// ---------------------------------------------------------------------------
+// Typed Packet Input Specs
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct NavPosEcefSpec {
+    pub itow: u32 = 0u32,
+    pub ecef_x_cm: i32 = 0i32,
+    pub ecef_y_cm: i32 = 0i32,
+    pub ecef_z_cm: i32 = 0i32,
+    pub p_acc_cm: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavPosLlhSpec {
+    pub itow: u32 = 0u32,
+    pub lon_raw: i32 = 0i32,
+    pub lat_raw: i32 = 0i32,
+    pub height_mm: i32 = 0i32,
+    pub height_msl_mm: i32 = 0i32,
+    pub h_acc_mm: u32 = 0u32,
+    pub v_acc_mm: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavStatusSpec {
+    pub itow: u32 = 0u32,
+    pub fix_type_raw: u8 = 3u8,
+    pub flags_raw: u8 = 0x0Du8,
+    pub fix_stat_raw: u8 = 0u8,
+    pub flags2_raw: u8 = 0u8,
+    pub ttff_ms: u32 = 0u32,
+    pub uptime_ms: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavDopSpec {
+    pub itow: u32 = 0u32,
+    pub gdop_raw: u16 = 150u16,
+    pub pdop_raw: u16 = 130u16,
+    pub tdop_raw: u16 = 80u16,
+    pub vdop_raw: u16 = 110u16,
+    pub hdop_raw: u16 = 75u16,
+    pub ndop_raw: u16 = 55u16,
+    pub edop_raw: u16 = 52u16,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavSolSpec {
+    pub itow: u32 = 0u32,
+    pub ftow_ns: i32 = 0i32,
+    pub week: i16 = 0i16,
+    pub fix_type_raw: u8 = 3u8,
+    pub flags_raw: u8 = 0x0Du8,
+    pub ecef_x_cm: i32 = 0i32,
+    pub ecef_y_cm: i32 = 0i32,
+    pub ecef_z_cm: i32 = 0i32,
+    pub p_acc_cm: u32 = 0u32,
+    pub ecef_vx_cms: i32 = 0i32,
+    pub ecef_vy_cms: i32 = 0i32,
+    pub ecef_vz_cms: i32 = 0i32,
+    pub s_acc_cms: u32 = 0u32,
+    pub pdop_raw: u16 = 120u16,
+    pub num_sv: u8 = 12u8,
+}
+
+@derive(Eq, Show)
+pub struct NavPvtSpec {
+    pub itow: u32 = 0u32,
+    pub year: u16 = 2026u16,
+    pub month: u8 = 1u8,
+    pub day: u8 = 1u8,
+    pub hour: u8 = 0u8,
+    pub min: u8 = 0u8,
+    pub sec: u8 = 0u8,
+    pub valid_raw: u8 = 0x07u8,
+    pub time_accuracy_ns: u32 = 25u32,
+    pub nanosec: i32 = 0i32,
+    pub fix_type_raw: u8 = 3u8,
+    pub flags_raw: u8 = 0x01u8,
+    pub flags2_raw: u8 = 0xEAu8,
+    pub num_satellites: u8 = 16u8,
+    pub lon_raw: i32 = 0i32,
+    pub lat_raw: i32 = 0i32,
+    pub height_mm: i32 = 0i32,
+    pub height_msl_mm: i32 = 0i32,
+    pub h_acc_mm: u32 = 0u32,
+    pub v_acc_mm: u32 = 0u32,
+    pub vel_north_mms: i32 = 0i32,
+    pub vel_east_mms: i32 = 0i32,
+    pub vel_down_mms: i32 = 0i32,
+    pub g_speed_mms: i32 = 0i32,
+    pub head_mot_raw: i32 = 0i32,
+    pub s_acc_mms: u32 = 0u32,
+    pub head_acc_raw: u32 = 0u32,
+    pub pdop_raw: u16 = 110u16,
+    pub flags3_raw: u8 = 0u8,
+    pub head_veh_raw: i32 = 0i32,
+    pub mag_dec_raw: i16 = 0i16,
+    pub mag_acc_raw: u16 = 0u16,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavVelEcefSpec {
+    pub itow: u32 = 0u32,
+    pub ecef_vx_cms: i32 = 0i32,
+    pub ecef_vy_cms: i32 = 0i32,
+    pub ecef_vz_cms: i32 = 0i32,
+    pub s_acc_cms: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavVelNedSpec {
+    pub itow: u32 = 0u32,
+    pub vel_north_cms: i32 = 0i32,
+    pub vel_east_cms: i32 = 0i32,
+    pub vel_down_cms: i32 = 0i32,
+    pub speed_3d_cms: u32 = 0u32,
+    pub g_speed_cms: u32 = 0u32,
+    pub heading_raw: i32 = 0i32,
+    pub s_acc_cms: u32 = 0u32,
+    pub c_acc_raw: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavHpPosEcefSpec {
+    pub version: u8 = 0u8,
+    pub itow: u32 = 0u32,
+    pub ecef_x_cm: i32 = 0i32,
+    pub ecef_y_cm: i32 = 0i32,
+    pub ecef_z_cm: i32 = 0i32,
+    pub ecef_x_hp_01mm: i8 = 0i8,
+    pub ecef_y_hp_01mm: i8 = 0i8,
+    pub ecef_z_hp_01mm: i8 = 0i8,
+    pub flags_raw: u8 = 0u8,
+    pub p_acc_01mm: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavHpPosLlhSpec {
+    pub version: u8 = 0u8,
+    pub flags_raw: u8 = 0u8,
+    pub itow: u32 = 0u32,
+    pub lon_raw: i32 = 0i32,
+    pub lat_raw: i32 = 0i32,
+    pub height_mm: i32 = 0i32,
+    pub height_msl_mm: i32 = 0i32,
+    pub lon_hp_raw: i8 = 0i8,
+    pub lat_hp_raw: i8 = 0i8,
+    pub height_hp_01mm: i8 = 0i8,
+    pub height_msl_hp_01mm: i8 = 0i8,
+    pub h_acc_01mm: u32 = 0u32,
+    pub v_acc_01mm: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavTimeGpsSpec {
+    pub itow: u32 = 0u32,
+    pub ftow_ns: i32 = 0i32,
+    pub week: i16 = 0i16,
+    pub leap_s: i8 = 18i8,
+    pub valid_raw: u8 = 0x07u8,
+    pub t_acc_ns: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavTimeUtcSpec {
+    pub itow: u32 = 0u32,
+    pub t_acc_ns: u32 = 0u32,
+    pub nanos: i32 = 0i32,
+    pub year: u16 = 2026u16,
+    pub month: u8 = 1u8,
+    pub day: u8 = 1u8,
+    pub hour: u8 = 0u8,
+    pub min: u8 = 0u8,
+    pub sec: u8 = 0u8,
+    pub valid_raw: u8 = 0x07u8,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavClockSpec {
+    pub itow: u32 = 0u32,
+    pub clk_bias_ns: i32 = 0i32,
+    pub clk_drift_nss: i32 = 0i32,
+    pub time_acc_ns: u32 = 0u32,
+    pub freq_acc_pss: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavSatItemSpec {
+    pub gnss_id: u8 = 0u8,
+    pub sv_id: u8 = 1u8,
+    pub cno: u8 = 42u8,
+    pub elev: i8 = 45i8,
+    pub azim: i16 = 180i16,
+    pub pr_res: i16 = 0i16,
+    pub flags: u32 = 0x0000_011Du32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavRelPosNedV0Spec {
+    pub version: u8 = 0u8,
+    pub ref_station_id: u16 = 0u16,
+    pub itow: u32 = 0u32,
+    pub rel_pos_n_cm: i32 = 0i32,
+    pub rel_pos_e_cm: i32 = 0i32,
+    pub rel_pos_d_cm: i32 = 0i32,
+    pub rel_pos_hp_n_01mm: i8 = 0i8,
+    pub rel_pos_hp_e_01mm: i8 = 0i8,
+    pub rel_pos_hp_d_01mm: i8 = 0i8,
+    pub acc_n_01mm: u32 = 0u32,
+    pub acc_e_01mm: u32 = 0u32,
+    pub acc_d_01mm: u32 = 0u32,
+    pub flags: u32 = 0x0000_0017u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct NavRelPosNedV1Spec {
+    pub version: u8 = 1u8,
+    pub ref_station_id: u16 = 0u16,
+    pub itow: u32 = 0u32,
+    pub rel_pos_n_cm: i32 = 0i32,
+    pub rel_pos_e_cm: i32 = 0i32,
+    pub rel_pos_d_cm: i32 = 0i32,
+    pub rel_pos_length_cm: i32 = 0i32,
+    pub rel_pos_heading_raw: i32 = 0i32,
+    pub rel_pos_hp_n_01mm: i8 = 0i8,
+    pub rel_pos_hp_e_01mm: i8 = 0i8,
+    pub rel_pos_hp_d_01mm: i8 = 0i8,
+    pub rel_pos_hp_length_01mm: i8 = 0i8,
+    pub acc_n_01mm: u32 = 0u32,
+    pub acc_e_01mm: u32 = 0u32,
+    pub acc_d_01mm: u32 = 0u32,
+    pub acc_length_01mm: u32 = 0u32,
+    pub acc_heading_raw: u32 = 0u32,
+    pub flags: u32 = 0x0000_0117u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct RxmRawxHeaderSpec {
+    pub rcv_tow_bits: u64 = 0u64,
+    pub week: u16 = 2300u16,
+    pub leap_s: i8 = 18i8,
+    pub rec_stat: u8 = 0x01u8,
+    pub version: u8 = 1u8,
+}
+
+@derive(Copy, Eq, Show)
+pub struct RxmRawxMeasSpec {
+    pub pr_mes_bits: u64 = 0u64,
+    pub cp_mes_bits: u64 = 0u64,
+    pub do_mes_bits: u32 = 0u32,
+    pub gnss_id: u8 = 0u8,
+    pub sv_id: u8 = 1u8,
+    pub sig_id: u8 = 0u8,
+    pub freq_id: u8 = 0u8,
+    pub lock_time_ms: u16 = 1000u16,
+    pub cno: u8 = 44u8,
+    pub pr_stdev: u8 = 2u8,
+    pub cp_stdev: u8 = 1u8,
+    pub do_stdev: u8 = 1u8,
+    pub trk_stat: u8 = 0x03u8,
+}
+
+@derive(Copy, Eq, Show)
+pub struct RxmRtcmSpec {
+    pub version: u8 = 2u8,
+    pub flags: u8 = 0x04u8,
+    pub sub_type: u16 = 0u16,
+    pub ref_station: u16 = 1005u16,
+    pub msg_type: u16 = 1077u16,
+}
+
+@derive(Copy, Eq, Show)
+pub struct CfgRateSpec {
+    pub meas_rate_ms: u16 = 100u16,
+    pub nav_rate: u16 = 1u16,
+    pub time_ref: u16 = 1u16,
+}
+
+@derive(Copy, Eq, Show)
+pub struct MonHwSpec {
+    pub pin_sel: u32 = 0u32,
+    pub pin_bank: u32 = 0u32,
+    pub pin_dir: u32 = 0u32,
+    pub pin_val: u32 = 0u32,
+    pub noise_per_ms: u16 = 95u16,
+    pub agc_cnt: u16 = 4096u16,
+    pub a_status: u8 = 2u8,
+    pub a_power: u8 = 1u8,
+    pub flags: u8 = 0x05u8,
+    pub used_mask: u32 = 0u32,
+    pub vp: [u8; 17] = [0u8; 17],
+    pub jam_ind: u8 = 12u8,
+    pub pin_irq: u32 = 0u32,
+    pub pull_h: u32 = 0u32,
+    pub pull_l: u32 = 0u32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct TimTpSpec {
+    pub tow_ms: u32 = 0u32,
+    pub tow_sub_ms: u32 = 0u32,
+    pub q_err_ps: i32 = 0i32,
+    pub week: u16 = 2300u16,
+    pub flags: u8 = 0x03u8,
+    pub ref_info: u8 = 0x30u8,
+}
+
+@derive(Copy, Eq, Show)
+pub struct TimTm2Spec {
+    pub ch: u8 = 0u8,
+    pub flags: u8 = 0xC5u8,
+    pub count: u16 = 0u16,
+    pub wn_r: u16 = 2300u16,
+    pub wn_f: u16 = 2300u16,
+    pub tow_ms_r: u32 = 0u32,
+    pub tow_sub_ms_r: u32 = 0u32,
+    pub tow_ms_f: u32 = 0u32,
+    pub tow_sub_ms_f: u32 = 0u32,
+    pub acc_est_ns: u32 = 20u32,
+}
+
+// ---------------------------------------------------------------------------
+// Internal Zero-Alloc Fixed-Payload Encoders (Into Caller Buffer)
+// ---------------------------------------------------------------------------
+
+priv fn copy_slice_into(mut dst: [u8], at: u64, src: [u8]) {
+    let i: u64 = 0u64
+    let n: u64 = src.len()
+    while i < n {
+        dst[at + i] = src[i]
+        i += 1u64
+    }
+}
+
+priv fn write_cstr_padded(mut dst: [u8], at: u64, width: u64, src: [u8]) {
+    let max_copy: u64 = if width > 0u64 { width - 1u64 } else { 0u64 }
+    let copy_len: u64 = if src.len() < max_copy { src.len() } else { max_copy }
+    let i: u64 = 0u64
+    while i < copy_len {
+        dst[at + i] = src[i]
+        i += 1u64
+    }
+    while i < width {
+        dst[at + i] = 0u8
+        i += 1u64
+    }
+}
+
+priv fn encode_nav_pos_ecef_payload(mut p: [u8], s: NavPosEcefSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.ecef_x_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.ecef_y_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.ecef_z_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.p_acc_cm)
+}
+
+priv fn encode_nav_pos_llh_payload(mut p: [u8], s: NavPosLlhSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.lon_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.lat_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.height_mm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.height_msl_mm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 20u64, s.h_acc_mm)
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.v_acc_mm)
+}
+
+priv fn encode_nav_status_payload(mut p: [u8], s: NavStatusSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    p[4u64] = s.fix_type_raw
+    p[5u64] = s.flags_raw
+    p[6u64] = s.fix_stat_raw
+    p[7u64] = s.flags2_raw
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.ttff_ms)
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.uptime_ms)
+}
+
+priv fn encode_nav_dop_payload(mut p: [u8], s: NavDopSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u16_le_slice(mut p, 4u64, s.gdop_raw)
+    std.bytes.store_u16_le_slice(mut p, 6u64, s.pdop_raw)
+    std.bytes.store_u16_le_slice(mut p, 8u64, s.tdop_raw)
+    std.bytes.store_u16_le_slice(mut p, 10u64, s.vdop_raw)
+    std.bytes.store_u16_le_slice(mut p, 12u64, s.hdop_raw)
+    std.bytes.store_u16_le_slice(mut p, 14u64, s.ndop_raw)
+    std.bytes.store_u16_le_slice(mut p, 16u64, s.edop_raw)
+}
+
+priv fn encode_nav_sol_payload(mut p: [u8], s: NavSolSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.ftow_ns.to_u32())
+    std.bytes.store_u16_le_slice(mut p, 8u64, s.week.to_u16())
+    p[10u64] = s.fix_type_raw
+    p[11u64] = s.flags_raw
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.ecef_x_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.ecef_y_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 20u64, s.ecef_z_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.p_acc_cm)
+    std.bytes.store_u32_le_slice(mut p, 28u64, s.ecef_vx_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 32u64, s.ecef_vy_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 36u64, s.ecef_vz_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 40u64, s.s_acc_cms)
+    std.bytes.store_u16_le_slice(mut p, 44u64, s.pdop_raw)
+    p[46u64] = 0u8
+    p[47u64] = s.num_sv
+    p[48u64] = 0u8
+    p[49u64] = 0u8
+    p[50u64] = 0u8
+    p[51u64] = 0u8
+}
+
+priv fn encode_nav_pvt_payload(mut p: [u8], s: NavPvtSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u16_le_slice(mut p, 4u64, s.year)
+    p[6u64] = s.month
+    p[7u64] = s.day
+    p[8u64] = s.hour
+    p[9u64] = s.min
+    p[10u64] = s.sec
+    p[11u64] = s.valid_raw
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.time_accuracy_ns)
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.nanosec.to_u32())
+    p[20u64] = s.fix_type_raw
+    p[21u64] = s.flags_raw
+    p[22u64] = s.flags2_raw
+    p[23u64] = s.num_satellites
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.lon_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 28u64, s.lat_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 32u64, s.height_mm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 36u64, s.height_msl_mm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 40u64, s.h_acc_mm)
+    std.bytes.store_u32_le_slice(mut p, 44u64, s.v_acc_mm)
+    std.bytes.store_u32_le_slice(mut p, 48u64, s.vel_north_mms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 52u64, s.vel_east_mms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 56u64, s.vel_down_mms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 60u64, s.g_speed_mms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 64u64, s.head_mot_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 68u64, s.s_acc_mms)
+    std.bytes.store_u32_le_slice(mut p, 72u64, s.head_acc_raw)
+    std.bytes.store_u16_le_slice(mut p, 76u64, s.pdop_raw)
+    p[78u64] = s.flags3_raw
+    p[79u64] = 0u8
+    p[80u64] = 0u8
+    p[81u64] = 0u8
+    p[82u64] = 0u8
+    p[83u64] = 0u8
+    std.bytes.store_u32_le_slice(mut p, 84u64, s.head_veh_raw.to_u32())
+    std.bytes.store_u16_le_slice(mut p, 88u64, s.mag_dec_raw.to_u16())
+    std.bytes.store_u16_le_slice(mut p, 90u64, s.mag_acc_raw)
+}
+
+priv fn encode_nav_vel_ecef_payload(mut p: [u8], s: NavVelEcefSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.ecef_vx_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.ecef_vy_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.ecef_vz_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.s_acc_cms)
+}
+
+priv fn encode_nav_vel_ned_payload(mut p: [u8], s: NavVelNedSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.vel_north_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.vel_east_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.vel_down_cms.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.speed_3d_cms)
+    std.bytes.store_u32_le_slice(mut p, 20u64, s.g_speed_cms)
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.heading_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 28u64, s.s_acc_cms)
+    std.bytes.store_u32_le_slice(mut p, 32u64, s.c_acc_raw)
+}
+
+priv fn encode_nav_hp_pos_ecef_payload(mut p: [u8], s: NavHpPosEcefSpec) {
+    p[0u64] = s.version
+    p[1u64] = 0u8
+    p[2u64] = 0u8
+    p[3u64] = 0u8
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.ecef_x_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.ecef_y_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.ecef_z_cm.to_u32())
+    p[20u64] = s.ecef_x_hp_01mm.to_u8()
+    p[21u64] = s.ecef_y_hp_01mm.to_u8()
+    p[22u64] = s.ecef_z_hp_01mm.to_u8()
+    p[23u64] = s.flags_raw
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.p_acc_01mm)
+}
+
+priv fn encode_nav_hp_pos_llh_payload(mut p: [u8], s: NavHpPosLlhSpec) {
+    p[0u64] = s.version
+    p[1u64] = 0u8
+    p[2u64] = 0u8
+    p[3u64] = s.flags_raw
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.lon_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.lat_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.height_mm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 20u64, s.height_msl_mm.to_u32())
+    p[24u64] = s.lon_hp_raw.to_u8()
+    p[25u64] = s.lat_hp_raw.to_u8()
+    p[26u64] = s.height_hp_01mm.to_u8()
+    p[27u64] = s.height_msl_hp_01mm.to_u8()
+    std.bytes.store_u32_le_slice(mut p, 28u64, s.h_acc_01mm)
+    std.bytes.store_u32_le_slice(mut p, 32u64, s.v_acc_01mm)
+}
+
+priv fn encode_nav_time_gps_payload(mut p: [u8], s: NavTimeGpsSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.ftow_ns.to_u32())
+    std.bytes.store_u16_le_slice(mut p, 8u64, s.week.to_u16())
+    p[10u64] = s.leap_s.to_u8()
+    p[11u64] = s.valid_raw
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.t_acc_ns)
+}
+
+priv fn encode_nav_time_utc_payload(mut p: [u8], s: NavTimeUtcSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.t_acc_ns)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.nanos.to_u32())
+    std.bytes.store_u16_le_slice(mut p, 12u64, s.year)
+    p[14u64] = s.month
+    p[15u64] = s.day
+    p[16u64] = s.hour
+    p[17u64] = s.min
+    p[18u64] = s.sec
+    p[19u64] = s.valid_raw
+}
+
+priv fn encode_nav_clock_payload(mut p: [u8], s: NavClockSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.clk_bias_ns.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.clk_drift_nss.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.time_acc_ns)
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.freq_acc_pss)
+}
+
+priv fn encode_nav_rel_pos_ned_v0_payload(mut p: [u8], s: NavRelPosNedV0Spec) {
+    p[0u64] = s.version
+    p[1u64] = 0u8
+    std.bytes.store_u16_le_slice(mut p, 2u64, s.ref_station_id)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.rel_pos_n_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.rel_pos_e_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.rel_pos_d_cm.to_u32())
+    p[20u64] = s.rel_pos_hp_n_01mm.to_u8()
+    p[21u64] = s.rel_pos_hp_e_01mm.to_u8()
+    p[22u64] = s.rel_pos_hp_d_01mm.to_u8()
+    p[23u64] = 0u8
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.acc_n_01mm)
+    std.bytes.store_u32_le_slice(mut p, 28u64, s.acc_e_01mm)
+    std.bytes.store_u32_le_slice(mut p, 32u64, s.acc_d_01mm)
+    std.bytes.store_u32_le_slice(mut p, 36u64, s.flags)
+}
+
+priv fn encode_nav_rel_pos_ned_v1_payload(mut p: [u8], s: NavRelPosNedV1Spec) {
+    p[0u64] = s.version
+    p[1u64] = 0u8
+    std.bytes.store_u16_le_slice(mut p, 2u64, s.ref_station_id)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.itow)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.rel_pos_n_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.rel_pos_e_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.rel_pos_d_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 20u64, s.rel_pos_length_cm.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.rel_pos_heading_raw.to_u32())
+    std.bytes.store_u32_le_slice(mut p, 28u64, 0u32)
+    p[32u64] = s.rel_pos_hp_n_01mm.to_u8()
+    p[33u64] = s.rel_pos_hp_e_01mm.to_u8()
+    p[34u64] = s.rel_pos_hp_d_01mm.to_u8()
+    p[35u64] = s.rel_pos_hp_length_01mm.to_u8()
+    std.bytes.store_u32_le_slice(mut p, 36u64, s.acc_n_01mm)
+    std.bytes.store_u32_le_slice(mut p, 40u64, s.acc_e_01mm)
+    std.bytes.store_u32_le_slice(mut p, 44u64, s.acc_d_01mm)
+    std.bytes.store_u32_le_slice(mut p, 48u64, s.acc_length_01mm)
+    std.bytes.store_u32_le_slice(mut p, 52u64, s.acc_heading_raw)
+    std.bytes.store_u32_le_slice(mut p, 56u64, 0u32)
+    std.bytes.store_u32_le_slice(mut p, 60u64, s.flags)
+}
+
+priv fn encode_rxm_rtcm_payload(mut p: [u8], s: RxmRtcmSpec) {
+    p[0u64] = s.version
+    p[1u64] = s.flags
+    std.bytes.store_u16_le_slice(mut p, 2u64, s.sub_type)
+    std.bytes.store_u16_le_slice(mut p, 4u64, s.ref_station)
+    std.bytes.store_u16_le_slice(mut p, 6u64, s.msg_type)
+}
+
+priv fn encode_cfg_rate_payload(mut p: [u8], s: CfgRateSpec) {
+    std.bytes.store_u16_le_slice(mut p, 0u64, s.meas_rate_ms)
+    std.bytes.store_u16_le_slice(mut p, 2u64, s.nav_rate)
+    std.bytes.store_u16_le_slice(mut p, 4u64, s.time_ref)
+}
+
+priv fn encode_mon_hw_payload(mut p: [u8], s: MonHwSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.pin_sel)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.pin_bank)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.pin_dir)
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.pin_val)
+    std.bytes.store_u16_le_slice(mut p, 16u64, s.noise_per_ms)
+    std.bytes.store_u16_le_slice(mut p, 18u64, s.agc_cnt)
+    p[20u64] = s.a_status
+    p[21u64] = s.a_power
+    p[22u64] = s.flags
+    p[23u64] = 0u8
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.used_mask)
+    copy_slice_into(mut p, 28u64, s.vp)
+    p[45u64] = s.jam_ind
+    p[46u64] = 0u8
+    p[47u64] = 0u8
+    std.bytes.store_u32_le_slice(mut p, 48u64, s.pin_irq)
+    std.bytes.store_u32_le_slice(mut p, 52u64, s.pull_h)
+    std.bytes.store_u32_le_slice(mut p, 56u64, s.pull_l)
+}
+
+priv fn encode_tim_tp_payload(mut p: [u8], s: TimTpSpec) {
+    std.bytes.store_u32_le_slice(mut p, 0u64, s.tow_ms)
+    std.bytes.store_u32_le_slice(mut p, 4u64, s.tow_sub_ms)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.q_err_ps.to_u32())
+    std.bytes.store_u16_le_slice(mut p, 12u64, s.week)
+    p[14u64] = s.flags
+    p[15u64] = s.ref_info
+}
+
+priv fn encode_tim_tm2_payload(mut p: [u8], s: TimTm2Spec) {
+    p[0u64] = s.ch
+    p[1u64] = s.flags
+    std.bytes.store_u16_le_slice(mut p, 2u64, s.count)
+    std.bytes.store_u16_le_slice(mut p, 4u64, s.wn_r)
+    std.bytes.store_u16_le_slice(mut p, 6u64, s.wn_f)
+    std.bytes.store_u32_le_slice(mut p, 8u64, s.tow_ms_r)
+    std.bytes.store_u32_le_slice(mut p, 12u64, s.tow_sub_ms_r)
+    std.bytes.store_u32_le_slice(mut p, 16u64, s.tow_ms_f)
+    std.bytes.store_u32_le_slice(mut p, 20u64, s.tow_sub_ms_f)
+    std.bytes.store_u32_le_slice(mut p, 24u64, s.acc_est_ns)
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation `SliceUbxWriter` (`mut [u8]`)
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation UBX frame writer targeting a caller-provided mutable slice.
+@derive(Copy, Eq, Show)
+pub struct SliceUbxWriter {
+    pub pos: u64,
+}
+
+/// Create a `SliceUbxWriter` positioned at offset `0`.
+@inline(always)
+pub fn SliceUbxWriter.new() -> SliceUbxWriter {
+    SliceUbxWriter { pos: 0u64 }
+}
+
+/// Return total bytes written into the target slice so far.
+@inline(always)
+pub fn SliceUbxWriter.written_len(w: SliceUbxWriter) -> u64 {
+    w.pos
+}
+
+/// Reset the cursor back to offset `0`.
+@inline(always)
+pub fn SliceUbxWriter.reset(mut w: SliceUbxWriter) {
+    w.pos = 0u64
+}
+
+@inline(always)
+priv fn SliceUbxWriter.ensure(w: SliceUbxWriter, out: [u8], need: u64) fails { UbxError } {
+    if w.pos > out.len() || out.len() - w.pos < need {
+        let avail: u64 = if w.pos <= out.len() { out.len() - w.pos } else { 0u64 }
+        fail .BufferTooSmall { needed: need, available: avail }
+    }
+}
+
+/// Write a framed UBX packet with arbitrary `payload` into `out` (`0xB5 0x62` +
+/// header + payload + Fletcher-8 checksum). Zero heap allocations.
+pub fn SliceUbxWriter.write_raw_frame(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    msg_class: u8,
+    msg_id: u8,
+    payload: [u8],
+) fails { UbxError } {
+    let plen: u64 = payload.len()
+    if plen > 65_535u64 {
+        fail .PayloadTooLarge { length: plen }
+    }
+    let total: u64 = UBX_OVERHEAD + plen
+    w.ensure(out, total)?
+    let start: u64 = w.pos
+    out[start] = UBX_SYNC_1
+    out[start + 1u64] = UBX_SYNC_2
+    out[start + 2u64] = msg_class
+    out[start + 3u64] = msg_id
+    std.bytes.store_u16_le_slice(mut out, start + 4u64, plen.to_u16())
+    copy_slice_into(mut out, start + UBX_HEADER_LEN, payload)
+    let ck_off: u64 = start + UBX_HEADER_LEN + plen
+    let (ca, cb): (u8, u8) = fletcher8(out[start + 2u64..ck_off])
+    out[ck_off] = ca
+    out[ck_off + 1u64] = cb
+    w.pos = start + total
+}
+
+/// Write a 0-byte payload UBX poll request (`8` bytes total) for `(msg_class, msg_id)`.
+pub fn SliceUbxWriter.write_poll_request(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    msg_class: u8,
+    msg_id: u8,
+) fails { UbxError } {
+    let empty: [u8; 0] = []
+    w.write_raw_frame(mut out, msg_class, msg_id, empty)?
+}
+
+pub fn SliceUbxWriter.write_ack_ack(mut w: SliceUbxWriter, mut out: [u8], ack_class: u8, ack_id: u8) fails { UbxError } {
+    let p: [u8; 2] = [ack_class, ack_id]
+    w.write_raw_frame(mut out, CLASS_ACK, MSG_ACK_ACK, p)?
+}
+
+pub fn SliceUbxWriter.write_ack_nak(mut w: SliceUbxWriter, mut out: [u8], nak_class: u8, nak_id: u8) fails { UbxError } {
+    let p: [u8; 2] = [nak_class, nak_id]
+    w.write_raw_frame(mut out, CLASS_ACK, MSG_ACK_NAK, p)?
+}
+
+pub fn SliceUbxWriter.write_cfg_rate(mut w: SliceUbxWriter, mut out: [u8], spec: CfgRateSpec) fails { UbxError } {
+    let p: [u8; 6] = [0u8; 6]
+    encode_cfg_rate_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_CFG, MSG_CFG_RATE, p)?
+}
+
+pub fn SliceUbxWriter.write_cfg_msg_poll(mut w: SliceUbxWriter, mut out: [u8], msg_class: u8, msg_id: u8) fails { UbxError } {
+    let p: [u8; 2] = [msg_class, msg_id]
+    w.write_raw_frame(mut out, CLASS_CFG, MSG_CFG_MSG, p)?
+}
+
+pub fn SliceUbxWriter.write_cfg_msg_single(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    msg_class: u8,
+    msg_id: u8,
+    rate: u8,
+) fails { UbxError } {
+    let p: [u8; 3] = [msg_class, msg_id, rate]
+    w.write_raw_frame(mut out, CLASS_CFG, MSG_CFG_MSG, p)?
+}
+
+pub fn SliceUbxWriter.write_cfg_msg_all(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    msg_class: u8,
+    msg_id: u8,
+    rates: [u8; 6],
+) fails { UbxError } {
+    let p: [u8; 8] = [msg_class, msg_id, rates[0u64], rates[1u64], rates[2u64], rates[3u64], rates[4u64], rates[5u64]]
+    w.write_raw_frame(mut out, CLASS_CFG, MSG_CFG_MSG, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_pos_ecef(mut w: SliceUbxWriter, mut out: [u8], spec: NavPosEcefSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_pos_ecef_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_POSECEF, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_pos_llh(mut w: SliceUbxWriter, mut out: [u8], spec: NavPosLlhSpec) fails { UbxError } {
+    let p: [u8; 28] = [0u8; 28]
+    encode_nav_pos_llh_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_POSLLH, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_status(mut w: SliceUbxWriter, mut out: [u8], spec: NavStatusSpec) fails { UbxError } {
+    let p: [u8; 16] = [0u8; 16]
+    encode_nav_status_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_STATUS, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_dop(mut w: SliceUbxWriter, mut out: [u8], spec: NavDopSpec) fails { UbxError } {
+    let p: [u8; 18] = [0u8; 18]
+    encode_nav_dop_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_DOP, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_sol(mut w: SliceUbxWriter, mut out: [u8], spec: NavSolSpec) fails { UbxError } {
+    let p: [u8; 52] = [0u8; 52]
+    encode_nav_sol_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_SOL, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_pvt(mut w: SliceUbxWriter, mut out: [u8], spec: NavPvtSpec) fails { UbxError } {
+    let p: [u8; 92] = [0u8; 92]
+    encode_nav_pvt_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_PVT, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_vel_ecef(mut w: SliceUbxWriter, mut out: [u8], spec: NavVelEcefSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_vel_ecef_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_VELECEF, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_vel_ned(mut w: SliceUbxWriter, mut out: [u8], spec: NavVelNedSpec) fails { UbxError } {
+    let p: [u8; 36] = [0u8; 36]
+    encode_nav_vel_ned_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_VELNED, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_hp_pos_ecef(mut w: SliceUbxWriter, mut out: [u8], spec: NavHpPosEcefSpec) fails { UbxError } {
+    let p: [u8; 28] = [0u8; 28]
+    encode_nav_hp_pos_ecef_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_HPPOSECEF, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_hp_pos_llh(mut w: SliceUbxWriter, mut out: [u8], spec: NavHpPosLlhSpec) fails { UbxError } {
+    let p: [u8; 36] = [0u8; 36]
+    encode_nav_hp_pos_llh_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_HPPOSLLH, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_time_gps(mut w: SliceUbxWriter, mut out: [u8], spec: NavTimeGpsSpec) fails { UbxError } {
+    let p: [u8; 16] = [0u8; 16]
+    encode_nav_time_gps_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_TIMEGPS, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_time_utc(mut w: SliceUbxWriter, mut out: [u8], spec: NavTimeUtcSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_time_utc_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_TIMEUTC, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_clock(mut w: SliceUbxWriter, mut out: [u8], spec: NavClockSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_clock_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_CLOCK, p)?
+}
+
+/// Write a `UBX-NAV-SAT` frame directly into `out` with zero heap allocations.
+pub fn SliceUbxWriter.write_nav_sat(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    itow: u32,
+    version: u8,
+    items: [NavSatItemSpec],
+) fails { UbxError } {
+    let count: u64 = items.len()
+    if count > 255u64 {
+        fail .PayloadTooLarge { length: LEN_NAV_SAT_HEADER + count * LEN_NAV_SAT_ITEM }
+    }
+    let plen: u64 = LEN_NAV_SAT_HEADER + count * LEN_NAV_SAT_ITEM
+    let total: u64 = UBX_OVERHEAD + plen
+    w.ensure(out, total)?
+    let start: u64 = w.pos
+    out[start] = UBX_SYNC_1
+    out[start + 1u64] = UBX_SYNC_2
+    out[start + 2u64] = CLASS_NAV
+    out[start + 3u64] = MSG_NAV_SAT
+    std.bytes.store_u16_le_slice(mut out, start + 4u64, plen.to_u16())
+    let p0: u64 = start + UBX_HEADER_LEN
+    std.bytes.store_u32_le_slice(mut out, p0, itow)
+    out[p0 + 4u64] = version
+    out[p0 + 5u64] = count.to_u8()
+    out[p0 + 6u64] = 0u8
+    out[p0 + 7u64] = 0u8
+    let i: u64 = 0u64
+    while i < count {
+        let it: NavSatItemSpec = items[i]
+        let off: u64 = p0 + LEN_NAV_SAT_HEADER + i * LEN_NAV_SAT_ITEM
+        out[off] = it.gnss_id
+        out[off + 1u64] = it.sv_id
+        out[off + 2u64] = it.cno
+        out[off + 3u64] = it.elev.to_u8()
+        std.bytes.store_u16_le_slice(mut out, off + 4u64, it.azim.to_u16())
+        std.bytes.store_u16_le_slice(mut out, off + 6u64, it.pr_res.to_u16())
+        std.bytes.store_u32_le_slice(mut out, off + 8u64, it.flags)
+        i += 1u64
+    }
+    let ck_off: u64 = p0 + plen
+    let (ca, cb): (u8, u8) = fletcher8(out[start + 2u64..ck_off])
+    out[ck_off] = ca
+    out[ck_off + 1u64] = cb
+    w.pos = start + total
+}
+
+pub fn SliceUbxWriter.write_nav_rel_pos_ned_v0(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    spec: NavRelPosNedV0Spec,
+) fails { UbxError } {
+    let p: [u8; 40] = [0u8; 40]
+    encode_nav_rel_pos_ned_v0_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_RELPOSNED, p)?
+}
+
+pub fn SliceUbxWriter.write_nav_rel_pos_ned_v1(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    spec: NavRelPosNedV1Spec,
+) fails { UbxError } {
+    let p: [u8; 64] = [0u8; 64]
+    encode_nav_rel_pos_ned_v1_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_NAV, MSG_NAV_RELPOSNED, p)?
+}
+
+/// Write a `UBX-RXM-RAWX` frame directly into `out` with zero heap allocations.
+pub fn SliceUbxWriter.write_rxm_rawx(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    header: RxmRawxHeaderSpec,
+    meas: [RxmRawxMeasSpec],
+) fails { UbxError } {
+    let count: u64 = meas.len()
+    if count > 255u64 {
+        fail .PayloadTooLarge { length: LEN_RXM_RAWX_HEADER + count * LEN_RXM_RAWX_MEAS }
+    }
+    let plen: u64 = LEN_RXM_RAWX_HEADER + count * LEN_RXM_RAWX_MEAS
+    let total: u64 = UBX_OVERHEAD + plen
+    w.ensure(out, total)?
+    let start: u64 = w.pos
+    out[start] = UBX_SYNC_1
+    out[start + 1u64] = UBX_SYNC_2
+    out[start + 2u64] = CLASS_RXM
+    out[start + 3u64] = MSG_RXM_RAWX
+    std.bytes.store_u16_le_slice(mut out, start + 4u64, plen.to_u16())
+    let p0: u64 = start + UBX_HEADER_LEN
+    std.bytes.store_u64_le_slice(mut out, p0, header.rcv_tow_bits)
+    std.bytes.store_u16_le_slice(mut out, p0 + 8u64, header.week)
+    out[p0 + 10u64] = header.leap_s.to_u8()
+    out[p0 + 11u64] = count.to_u8()
+    out[p0 + 12u64] = header.rec_stat
+    out[p0 + 13u64] = header.version
+    out[p0 + 14u64] = 0u8
+    out[p0 + 15u64] = 0u8
+    let i: u64 = 0u64
+    while i < count {
+        let m: RxmRawxMeasSpec = meas[i]
+        let off: u64 = p0 + LEN_RXM_RAWX_HEADER + i * LEN_RXM_RAWX_MEAS
+        std.bytes.store_u64_le_slice(mut out, off, m.pr_mes_bits)
+        std.bytes.store_u64_le_slice(mut out, off + 8u64, m.cp_mes_bits)
+        std.bytes.store_u32_le_slice(mut out, off + 16u64, m.do_mes_bits)
+        out[off + 20u64] = m.gnss_id
+        out[off + 21u64] = m.sv_id
+        out[off + 22u64] = m.sig_id
+        out[off + 23u64] = m.freq_id
+        std.bytes.store_u16_le_slice(mut out, off + 24u64, m.lock_time_ms)
+        out[off + 26u64] = m.cno
+        out[off + 27u64] = m.pr_stdev
+        out[off + 28u64] = m.cp_stdev
+        out[off + 29u64] = m.do_stdev
+        out[off + 30u64] = m.trk_stat
+        out[off + 31u64] = 0u8
+        i += 1u64
+    }
+    let ck_off: u64 = p0 + plen
+    let (ca, cb): (u8, u8) = fletcher8(out[start + 2u64..ck_off])
+    out[ck_off] = ca
+    out[ck_off + 1u64] = cb
+    w.pos = start + total
+}
+
+pub fn SliceUbxWriter.write_rxm_rtcm(mut w: SliceUbxWriter, mut out: [u8], spec: RxmRtcmSpec) fails { UbxError } {
+    let p: [u8; 8] = [0u8; 8]
+    encode_rxm_rtcm_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_RXM, MSG_RXM_RTCM, p)?
+}
+
+/// Write a `UBX-MON-VER` frame directly into `out` with zero heap allocations.
+pub fn SliceUbxWriter.write_mon_ver(
+    mut w: SliceUbxWriter,
+    mut out: [u8],
+    sw_ver: [u8],
+    hw_ver: [u8],
+    extensions: [[u8]],
+) fails { UbxError } {
+    let ext_n: u64 = extensions.len()
+    let plen: u64 = LEN_MON_VER_HEADER + ext_n * LEN_MON_VER_EXT
+    if plen > 65_535u64 {
+        fail .PayloadTooLarge { length: plen }
+    }
+    let total: u64 = UBX_OVERHEAD + plen
+    w.ensure(out, total)?
+    let start: u64 = w.pos
+    out[start] = UBX_SYNC_1
+    out[start + 1u64] = UBX_SYNC_2
+    out[start + 2u64] = CLASS_MON
+    out[start + 3u64] = MSG_MON_VER
+    std.bytes.store_u16_le_slice(mut out, start + 4u64, plen.to_u16())
+    let p0: u64 = start + UBX_HEADER_LEN
+    write_cstr_padded(mut out, p0, 30u64, sw_ver)
+    write_cstr_padded(mut out, p0 + 30u64, 10u64, hw_ver)
+    let i: u64 = 0u64
+    while i < ext_n {
+        write_cstr_padded(mut out, p0 + LEN_MON_VER_HEADER + i * LEN_MON_VER_EXT, LEN_MON_VER_EXT, extensions[i])
+        i += 1u64
+    }
+    let ck_off: u64 = p0 + plen
+    let (ca, cb): (u8, u8) = fletcher8(out[start + 2u64..ck_off])
+    out[ck_off] = ca
+    out[ck_off + 1u64] = cb
+    w.pos = start + total
+}
+
+pub fn SliceUbxWriter.write_mon_hw(mut w: SliceUbxWriter, mut out: [u8], spec: MonHwSpec) fails { UbxError } {
+    let p: [u8; 60] = [0u8; 60]
+    encode_mon_hw_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_MON, MSG_MON_HW, p)?
+}
+
+pub fn SliceUbxWriter.write_tim_tp(mut w: SliceUbxWriter, mut out: [u8], spec: TimTpSpec) fails { UbxError } {
+    let p: [u8; 16] = [0u8; 16]
+    encode_tim_tp_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_TIM, MSG_TIM_TP, p)?
+}
+
+pub fn SliceUbxWriter.write_tim_tm2(mut w: SliceUbxWriter, mut out: [u8], spec: TimTm2Spec) fails { UbxError } {
+    let p: [u8; 28] = [0u8; 28]
+    encode_tim_tm2_payload(mut p, spec)
+    w.write_raw_frame(mut out, CLASS_TIM, MSG_TIM_TM2, p)?
+}
+
+// ---------------------------------------------------------------------------
+// Growable `UbxWriter` (`std.bytes.Bytes`)
+// ---------------------------------------------------------------------------
+
+/// Growable UBX binary frame writer backed by `std.bytes.Bytes`.
+pub struct UbxWriter {
+    priv buf: std.bytes.Bytes,
+}
+
+/// Create a new empty `UbxWriter`.
+pub fn UbxWriter.new() -> UbxWriter {
+    UbxWriter { buf: std.bytes.Bytes.new() }
+}
+
+/// Create a `UbxWriter` with preallocated byte capacity.
+pub fn UbxWriter.with_capacity(cap: u64) -> UbxWriter {
+    UbxWriter { buf: std.bytes.Bytes.with_capacity(cap) }
+}
+
+@inline(always) pub fn UbxWriter.len(w: UbxWriter) -> u64 { w.buf.len() }
+@inline(always) pub fn UbxWriter.is_empty(w: UbxWriter) -> bool { w.buf.is_empty() }
+@inline(always) pub fn UbxWriter.view_of(w: UbxWriter) -> [u8] { w.buf.view_of() }
+@inline(always) pub fn UbxWriter.clear(mut w: UbxWriter) { w.buf.clear() }
+pub fn UbxWriter.into_vec(move w: UbxWriter) -> Vec<u8> { std.bytes.Bytes.into_vec(move w.buf) }
+
+/// Append a framed UBX packet with arbitrary `payload` (`0xB5 0x62` + header +
+/// payload + Fletcher-8 checksum).
+pub fn UbxWriter.write_raw_frame(
+    mut w: UbxWriter,
+    msg_class: u8,
+    msg_id: u8,
+    payload: [u8],
+) fails { UbxError } {
+    let plen: u64 = payload.len()
+    if plen > 65_535u64 {
+        fail .PayloadTooLarge { length: plen }
+    }
+    let (ca, cb): (u8, u8) = fletcher8_parts(msg_class, msg_id, payload)
+    w.buf.push_byte(UBX_SYNC_1)
+    w.buf.push_byte(UBX_SYNC_2)
+    w.buf.push_byte(msg_class)
+    w.buf.push_byte(msg_id)
+    w.buf.push_u16_le(plen.to_u16())
+    w.buf.push_bytes(payload)
+    w.buf.push_byte(ca)
+    w.buf.push_byte(cb)
+}
+
+pub fn UbxWriter.write_poll_request(mut w: UbxWriter, msg_class: u8, msg_id: u8) fails { UbxError } {
+    let empty: [u8; 0] = []
+    w.write_raw_frame(msg_class, msg_id, empty)?
+}
+
+pub fn UbxWriter.write_ack_ack(mut w: UbxWriter, ack_class: u8, ack_id: u8) fails { UbxError } {
+    let p: [u8; 2] = [ack_class, ack_id]
+    w.write_raw_frame(CLASS_ACK, MSG_ACK_ACK, p)?
+}
+
+pub fn UbxWriter.write_ack_nak(mut w: UbxWriter, nak_class: u8, nak_id: u8) fails { UbxError } {
+    let p: [u8; 2] = [nak_class, nak_id]
+    w.write_raw_frame(CLASS_ACK, MSG_ACK_NAK, p)?
+}
+
+pub fn UbxWriter.write_cfg_rate(mut w: UbxWriter, spec: CfgRateSpec) fails { UbxError } {
+    let p: [u8; 6] = [0u8; 6]
+    encode_cfg_rate_payload(mut p, spec)
+    w.write_raw_frame(CLASS_CFG, MSG_CFG_RATE, p)?
+}
+
+pub fn UbxWriter.write_cfg_msg_poll(mut w: UbxWriter, msg_class: u8, msg_id: u8) fails { UbxError } {
+    let p: [u8; 2] = [msg_class, msg_id]
+    w.write_raw_frame(CLASS_CFG, MSG_CFG_MSG, p)?
+}
+
+pub fn UbxWriter.write_cfg_msg_single(mut w: UbxWriter, msg_class: u8, msg_id: u8, rate: u8) fails { UbxError } {
+    let p: [u8; 3] = [msg_class, msg_id, rate]
+    w.write_raw_frame(CLASS_CFG, MSG_CFG_MSG, p)?
+}
+
+pub fn UbxWriter.write_cfg_msg_all(mut w: UbxWriter, msg_class: u8, msg_id: u8, rates: [u8; 6]) fails { UbxError } {
+    let p: [u8; 8] = [msg_class, msg_id, rates[0u64], rates[1u64], rates[2u64], rates[3u64], rates[4u64], rates[5u64]]
+    w.write_raw_frame(CLASS_CFG, MSG_CFG_MSG, p)?
+}
+
+pub fn UbxWriter.write_nav_pos_ecef(mut w: UbxWriter, spec: NavPosEcefSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_pos_ecef_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_POSECEF, p)?
+}
+
+pub fn UbxWriter.write_nav_pos_llh(mut w: UbxWriter, spec: NavPosLlhSpec) fails { UbxError } {
+    let p: [u8; 28] = [0u8; 28]
+    encode_nav_pos_llh_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_POSLLH, p)?
+}
+
+pub fn UbxWriter.write_nav_status(mut w: UbxWriter, spec: NavStatusSpec) fails { UbxError } {
+    let p: [u8; 16] = [0u8; 16]
+    encode_nav_status_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_STATUS, p)?
+}
+
+pub fn UbxWriter.write_nav_dop(mut w: UbxWriter, spec: NavDopSpec) fails { UbxError } {
+    let p: [u8; 18] = [0u8; 18]
+    encode_nav_dop_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_DOP, p)?
+}
+
+pub fn UbxWriter.write_nav_sol(mut w: UbxWriter, spec: NavSolSpec) fails { UbxError } {
+    let p: [u8; 52] = [0u8; 52]
+    encode_nav_sol_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_SOL, p)?
+}
+
+pub fn UbxWriter.write_nav_pvt(mut w: UbxWriter, spec: NavPvtSpec) fails { UbxError } {
+    let p: [u8; 92] = [0u8; 92]
+    encode_nav_pvt_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_PVT, p)?
+}
+
+pub fn UbxWriter.write_nav_vel_ecef(mut w: UbxWriter, spec: NavVelEcefSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_vel_ecef_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_VELECEF, p)?
+}
+
+pub fn UbxWriter.write_nav_vel_ned(mut w: UbxWriter, spec: NavVelNedSpec) fails { UbxError } {
+    let p: [u8; 36] = [0u8; 36]
+    encode_nav_vel_ned_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_VELNED, p)?
+}
+
+pub fn UbxWriter.write_nav_hp_pos_ecef(mut w: UbxWriter, spec: NavHpPosEcefSpec) fails { UbxError } {
+    let p: [u8; 28] = [0u8; 28]
+    encode_nav_hp_pos_ecef_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_HPPOSECEF, p)?
+}
+
+pub fn UbxWriter.write_nav_hp_pos_llh(mut w: UbxWriter, spec: NavHpPosLlhSpec) fails { UbxError } {
+    let p: [u8; 36] = [0u8; 36]
+    encode_nav_hp_pos_llh_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_HPPOSLLH, p)?
+}
+
+pub fn UbxWriter.write_nav_time_gps(mut w: UbxWriter, spec: NavTimeGpsSpec) fails { UbxError } {
+    let p: [u8; 16] = [0u8; 16]
+    encode_nav_time_gps_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_TIMEGPS, p)?
+}
+
+pub fn UbxWriter.write_nav_time_utc(mut w: UbxWriter, spec: NavTimeUtcSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_time_utc_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_TIMEUTC, p)?
+}
+
+pub fn UbxWriter.write_nav_clock(mut w: UbxWriter, spec: NavClockSpec) fails { UbxError } {
+    let p: [u8; 20] = [0u8; 20]
+    encode_nav_clock_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_CLOCK, p)?
+}
+
+pub fn UbxWriter.write_nav_sat(
+    mut w: UbxWriter,
+    itow: u32,
+    version: u8,
+    items: [NavSatItemSpec],
+) fails { UbxError } {
+    let count: u64 = items.len()
+    if count > 255u64 {
+        fail .PayloadTooLarge { length: LEN_NAV_SAT_HEADER + count * LEN_NAV_SAT_ITEM }
+    }
+    let plen: u64 = LEN_NAV_SAT_HEADER + count * LEN_NAV_SAT_ITEM
+    let start: u64 = w.buf.len()
+    w.buf.push_byte(UBX_SYNC_1)
+    w.buf.push_byte(UBX_SYNC_2)
+    w.buf.push_byte(CLASS_NAV)
+    w.buf.push_byte(MSG_NAV_SAT)
+    w.buf.push_u16_le(plen.to_u16())
+    w.buf.push_u32_le(itow)
+    w.buf.push_byte(version)
+    w.buf.push_byte(count.to_u8())
+    w.buf.push_byte(0u8)
+    w.buf.push_byte(0u8)
+    let i: u64 = 0u64
+    while i < count {
+        let it: NavSatItemSpec = items[i]
+        w.buf.push_byte(it.gnss_id)
+        w.buf.push_byte(it.sv_id)
+        w.buf.push_byte(it.cno)
+        w.buf.push_byte(it.elev.to_u8())
+        w.buf.push_u16_le(it.azim.to_u16())
+        w.buf.push_u16_le(it.pr_res.to_u16())
+        w.buf.push_u32_le(it.flags)
+        i += 1u64
+    }
+    let view: [u8] = w.buf.view_of()
+    let (ca, cb): (u8, u8) = fletcher8(view[start + 2u64..view.len()])
+    w.buf.push_byte(ca)
+    w.buf.push_byte(cb)
+}
+
+pub fn UbxWriter.write_nav_rel_pos_ned_v0(mut w: UbxWriter, spec: NavRelPosNedV0Spec) fails { UbxError } {
+    let p: [u8; 40] = [0u8; 40]
+    encode_nav_rel_pos_ned_v0_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_RELPOSNED, p)?
+}
+
+pub fn UbxWriter.write_nav_rel_pos_ned_v1(mut w: UbxWriter, spec: NavRelPosNedV1Spec) fails { UbxError } {
+    let p: [u8; 64] = [0u8; 64]
+    encode_nav_rel_pos_ned_v1_payload(mut p, spec)
+    w.write_raw_frame(CLASS_NAV, MSG_NAV_RELPOSNED, p)?
+}
+
+pub fn UbxWriter.write_rxm_rawx(
+    mut w: UbxWriter,
+    header: RxmRawxHeaderSpec,
+    meas: [RxmRawxMeasSpec],
+) fails { UbxError } {
+    let count: u64 = meas.len()
+    if count > 255u64 {
+        fail .PayloadTooLarge { length: LEN_RXM_RAWX_HEADER + count * LEN_RXM_RAWX_MEAS }
+    }
+    let plen: u64 = LEN_RXM_RAWX_HEADER + count * LEN_RXM_RAWX_MEAS
+    let start: u64 = w.buf.len()
+    w.buf.push_byte(UBX_SYNC_1)
+    w.buf.push_byte(UBX_SYNC_2)
+    w.buf.push_byte(CLASS_RXM)
+    w.buf.push_byte(MSG_RXM_RAWX)
+    w.buf.push_u16_le(plen.to_u16())
+    w.buf.push_u64_le(header.rcv_tow_bits)
+    w.buf.push_u16_le(header.week)
+    w.buf.push_byte(header.leap_s.to_u8())
+    w.buf.push_byte(count.to_u8())
+    w.buf.push_byte(header.rec_stat)
+    w.buf.push_byte(header.version)
+    w.buf.push_byte(0u8)
+    w.buf.push_byte(0u8)
+    let i: u64 = 0u64
+    while i < count {
+        let m: RxmRawxMeasSpec = meas[i]
+        w.buf.push_u64_le(m.pr_mes_bits)
+        w.buf.push_u64_le(m.cp_mes_bits)
+        w.buf.push_u32_le(m.do_mes_bits)
+        w.buf.push_byte(m.gnss_id)
+        w.buf.push_byte(m.sv_id)
+        w.buf.push_byte(m.sig_id)
+        w.buf.push_byte(m.freq_id)
+        w.buf.push_u16_le(m.lock_time_ms)
+        w.buf.push_byte(m.cno)
+        w.buf.push_byte(m.pr_stdev)
+        w.buf.push_byte(m.cp_stdev)
+        w.buf.push_byte(m.do_stdev)
+        w.buf.push_byte(m.trk_stat)
+        w.buf.push_byte(0u8)
+        i += 1u64
+    }
+    let view: [u8] = w.buf.view_of()
+    let (ca, cb): (u8, u8) = fletcher8(view[start + 2u64..view.len()])
+    w.buf.push_byte(ca)
+    w.buf.push_byte(cb)
+}
+
+pub fn UbxWriter.write_rxm_rtcm(mut w: UbxWriter, spec: RxmRtcmSpec) fails { UbxError } {
+    let p: [u8; 8] = [0u8; 8]
+    encode_rxm_rtcm_payload(mut p, spec)
+    w.write_raw_frame(CLASS_RXM, MSG_RXM_RTCM, p)?
+}
+
+pub fn UbxWriter.write_mon_ver(
+    mut w: UbxWriter,
+    sw_ver: [u8],
+    hw_ver: [u8],
+    extensions: [[u8]],
+) fails { UbxError } {
+    let ext_n: u64 = extensions.len()
+    let plen: u64 = LEN_MON_VER_HEADER + ext_n * LEN_MON_VER_EXT
+    if plen > 65_535u64 {
+        fail .PayloadTooLarge { length: plen }
+    }
+    let start: u64 = w.buf.len()
+    w.buf.push_byte(UBX_SYNC_1)
+    w.buf.push_byte(UBX_SYNC_2)
+    w.buf.push_byte(CLASS_MON)
+    w.buf.push_byte(MSG_MON_VER)
+    w.buf.push_u16_le(plen.to_u16())
+    let sw_slot: [u8; 30] = [0u8; 30]
+    write_cstr_padded(mut sw_slot, 0u64, 30u64, sw_ver)
+    w.buf.push_bytes(sw_slot)
+    let hw_slot: [u8; 10] = [0u8; 10]
+    write_cstr_padded(mut hw_slot, 0u64, 10u64, hw_ver)
+    w.buf.push_bytes(hw_slot)
+    let i: u64 = 0u64
+    while i < ext_n {
+        let ext_slot: [u8; 30] = [0u8; 30]
+        write_cstr_padded(mut ext_slot, 0u64, 30u64, extensions[i])
+        w.buf.push_bytes(ext_slot)
+        i += 1u64
+    }
+    let view: [u8] = w.buf.view_of()
+    let (ca, cb): (u8, u8) = fletcher8(view[start + 2u64..view.len()])
+    w.buf.push_byte(ca)
+    w.buf.push_byte(cb)
+}
+
+pub fn UbxWriter.write_mon_hw(mut w: UbxWriter, spec: MonHwSpec) fails { UbxError } {
+    let p: [u8; 60] = [0u8; 60]
+    encode_mon_hw_payload(mut p, spec)
+    w.write_raw_frame(CLASS_MON, MSG_MON_HW, p)?
+}
+
+pub fn UbxWriter.write_tim_tp(mut w: UbxWriter, spec: TimTpSpec) fails { UbxError } {
+    let p: [u8; 16] = [0u8; 16]
+    encode_tim_tp_payload(mut p, spec)
+    w.write_raw_frame(CLASS_TIM, MSG_TIM_TP, p)?
+}
+
+pub fn UbxWriter.write_tim_tm2(mut w: UbxWriter, spec: TimTm2Spec) fails { UbxError } {
+    let p: [u8; 28] = [0u8; 28]
+    encode_tim_tm2_payload(mut p, spec)
+    w.write_raw_frame(CLASS_TIM, MSG_TIM_TM2, p)?
+}

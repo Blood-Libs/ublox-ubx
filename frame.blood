@@ -1,0 +1,392 @@
+/// Zero-allocation UBX Fletcher-8 checksum (RFC 1145 / u-blox §32.4),
+/// `UbxFrameView` (`@derive(Copy)`), and `UbxFrameIter` supporting both
+/// strict framing and stream-resync over mixed UBX / NMEA / RTCM / noisy byte
+/// streams.
+namespace ublox_ubx
+
+// ---------------------------------------------------------------------------
+// Fletcher-8 Checksum (RFC 1145 / u-blox Interface Description §32.4)
+// ---------------------------------------------------------------------------
+
+/// Pair of 8-bit UBX Fletcher checksum accumulators (`CK_A`, `CK_B`).
+@derive(Copy, Eq, Show)
+pub struct UbxChecksum {
+    pub ck_a: u8,
+    pub ck_b: u8,
+}
+
+/// Streaming zero-allocation Fletcher-8 checksum calculator.
+@derive(Copy, Eq, Show)
+pub struct Fletcher8Hasher {
+    pub ck_a: u8,
+    pub ck_b: u8,
+}
+
+/// Create a fresh `Fletcher8Hasher` initialized to `(0, 0)`.
+@inline(always)
+pub fn Fletcher8Hasher.new() -> Fletcher8Hasher {
+    Fletcher8Hasher { ck_a: 0u8, ck_b: 0u8 }
+}
+
+/// Feed a single byte into the Fletcher-8 state.
+@inline(always)
+@overflow(wrap)
+pub fn Fletcher8Hasher.update_byte(mut h: Fletcher8Hasher, b: u8) {
+    h.ck_a = h.ck_a + b
+    h.ck_b = h.ck_b + h.ck_a
+}
+
+/// Feed a byte slice into the Fletcher-8 state.
+@inline(always)
+@overflow(wrap)
+pub fn Fletcher8Hasher.update(mut h: Fletcher8Hasher, data: [u8]) {
+    let a: u8 = h.ck_a
+    let b: u8 = h.ck_b
+    let i: u64 = 0u64
+    let n: u64 = data.len()
+    while i < n {
+        a = a + data[i]
+        b = b + a
+        i += 1u64
+    }
+    h.ck_a = a
+    h.ck_b = b
+}
+
+/// Finalize the Fletcher-8 checksum and return `(ck_a, ck_b)`.
+@inline(always)
+pub fn Fletcher8Hasher.finish(h: Fletcher8Hasher) -> (u8, u8) {
+    (h.ck_a, h.ck_b)
+}
+
+/// Finalize into a `UbxChecksum` struct.
+@inline(always)
+pub fn Fletcher8Hasher.finish_checksum(h: Fletcher8Hasher) -> UbxChecksum {
+    UbxChecksum { ck_a: h.ck_a, ck_b: h.ck_b }
+}
+
+/// Return `true` iff `(ck_a, ck_b)` matches the computed checksum.
+@inline(always)
+pub fn Fletcher8Hasher.verify(h: Fletcher8Hasher, ck_a: u8, ck_b: u8) -> bool {
+    h.ck_a == ck_a && h.ck_b == ck_b
+}
+
+/// Compute the u-blox 8-bit Fletcher checksum `(ck_a, ck_b)` over `data`
+/// (`[class, id, len_lo, len_hi, payload...]`). Zero heap allocations.
+@inline(always)
+@overflow(wrap)
+pub fn fletcher8(data: [u8]) -> (u8, u8) {
+    let a: u8 = 0u8
+    let b: u8 = 0u8
+    let i: u64 = 0u64
+    let n: u64 = data.len()
+    while i < n {
+        a = a + data[i]
+        b = b + a
+        i += 1u64
+    }
+    (a, b)
+}
+
+/// Compute the u-blox Fletcher-8 checksum `(ck_a, ck_b)` from components
+/// `(msg_class, msg_id, payload)` without copying or allocating.
+@inline(always)
+@overflow(wrap)
+pub fn fletcher8_parts(msg_class: u8, msg_id: u8, payload: [u8]) -> (u8, u8) {
+    let plen: u16 = payload.len().to_u16()
+    let len_lo: u8 = (plen & 0xFFu16).to_u8()
+    let len_hi: u8 = (plen >> 8u16).to_u8()
+    let a: u8 = msg_class
+    let b: u8 = a
+    a = a + msg_id
+    b = b + a
+    a = a + len_lo
+    b = b + a
+    a = a + len_hi
+    b = b + a
+    let i: u64 = 0u64
+    let n: u64 = payload.len()
+    while i < n {
+        a = a + payload[i]
+        b = b + a
+        i += 1u64
+    }
+    (a, b)
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation `UbxFrameView` (`@derive(Copy)`)
+// ---------------------------------------------------------------------------
+
+/// Zero-copy `@derive(Copy)` view of a single framed UBX packet.
+@derive(Copy)
+pub struct UbxFrameView {
+    /// UBX message class (`0x01` NAV, `0x02` RXM, `0x05` ACK, `0x06` CFG, `0x0A` MON, `0x0D` TIM, ...).
+    pub msg_class: u8,
+    /// UBX message identifier within `msg_class`.
+    pub msg_id: u8,
+    /// Borrowed slice referencing the exact payload bytes (`0..=65535` bytes).
+    pub payload: [u8],
+    /// Wire checksum byte `CK_A`.
+    pub ck_a: u8,
+    /// Wire checksum byte `CK_B`.
+    pub ck_b: u8,
+    /// Borrowed slice referencing the entire framed packet (`0xB5 0x62 .. ck_b`).
+    pub raw: [u8],
+}
+
+/// Return the 16-bit payload length of `frame`.
+@inline(always)
+pub fn UbxFrameView.payload_len(frame: UbxFrameView) -> u16 {
+    frame.payload.len().to_u16()
+}
+
+/// Return the total wire frame length (`8 + payload.len()`).
+@inline(always)
+pub fn UbxFrameView.total_len(frame: UbxFrameView) -> u64 {
+    frame.raw.len()
+}
+
+/// Recompute and verify the Fletcher-8 checksum of `frame`.
+@inline(always)
+pub fn UbxFrameView.verify_checksum(frame: UbxFrameView) -> bool {
+    let end: u64 = frame.raw.len() - UBX_CHECKSUM_LEN
+    let (ca, cb): (u8, u8) = fletcher8(frame.raw[2u64..end])
+    ca == frame.ck_a && cb == frame.ck_b
+}
+
+/// Parse one UBX frame starting at byte `0` of `data` without verifying its checksum,
+/// returning `(frame, total_bytes_consumed)`.
+@inline(always)
+pub fn UbxFrameView.parse_unverified(data: [u8]) -> (UbxFrameView, u64) fails { UbxError } {
+    let avail: u64 = data.len()
+    if avail < UBX_HEADER_LEN {
+        fail .Truncated { needed: UBX_HEADER_LEN, available: avail }
+    }
+    let b0: u8 = data[0u64]
+    let b1: u8 = data[1u64]
+    if b0 != UBX_SYNC_1 || b1 != UBX_SYNC_2 {
+        fail .BadSync { byte0: b0, byte1: b1 }
+    }
+    let plen: u64 = std.bytes.load_u16_le(data, 4u64).to_u64()
+    let total: u64 = UBX_OVERHEAD + plen
+    if total > avail {
+        fail .Truncated { needed: total, available: avail }
+    }
+    let ck_off: u64 = UBX_HEADER_LEN + plen
+    let frame: UbxFrameView = UbxFrameView {
+        msg_class: data[2u64],
+        msg_id: data[3u64],
+        payload: data[UBX_HEADER_LEN..ck_off],
+        ck_a: data[ck_off],
+        ck_b: data[ck_off + 1u64],
+        raw: data[0u64..total],
+    }
+    (frame, total)
+}
+
+/// Parse and checksum-verify one UBX frame starting at byte `0` of `data`,
+/// returning `(frame, total_bytes_consumed)`.
+@inline(always)
+pub fn UbxFrameView.parse(data: [u8]) -> (UbxFrameView, u64) fails { UbxError } {
+    let (frame, total): (UbxFrameView, u64) = UbxFrameView.parse_unverified(data)?
+    let ck_off: u64 = total - UBX_CHECKSUM_LEN
+    let (calc_a, calc_b): (u8, u8) = fletcher8(data[2u64..ck_off])
+    if calc_a != frame.ck_a || calc_b != frame.ck_b {
+        fail .BadChecksum {
+            expected_a: frame.ck_a,
+            expected_b: frame.ck_b,
+            actual_a: calc_a,
+            actual_b: calc_b,
+        }
+    }
+    (frame, total)
+}
+
+/// Parse and checksum-verify a single UBX frame that must occupy `data` completely
+/// with no trailing bytes.
+@inline(always)
+pub fn UbxFrameView.parse_exact(data: [u8]) -> UbxFrameView fails { UbxError } {
+    let (frame, total): (UbxFrameView, u64) = UbxFrameView.parse(data)?
+    if total != data.len() {
+        fail .InvalidPayloadLength {
+            msg_class: frame.msg_class,
+            msg_id: frame.msg_id,
+            expected: frame.payload.len(),
+            actual: data.len() - UBX_OVERHEAD,
+        }
+    }
+    frame
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation `UbxFrameIter` (Strict Mode & Stream-Resync Mode)
+// ---------------------------------------------------------------------------
+
+/// Framing iterator mode:
+/// - `Strict`: requires contiguous valid UBX frames from offset 0 to EOF.
+/// - `Resync`: skips arbitrary noise, NMEA sentences, RTCM frames, false syncs,
+///   and corrupted UBX packets to resynchronize on the next valid UBX frame.
+@derive(Copy, Eq, Show)
+pub enum IterMode {
+    Strict
+    Resync
+}
+
+/// Zero-allocation `@derive(Copy)` iterator over UBX frames in a byte slice.
+@derive(Copy)
+pub struct UbxFrameIter {
+    priv data: [u8],
+    priv pos: u64,
+    priv mode: IterMode,
+    priv max_payload_len: u16,
+    priv skipped: u64,
+    priv bad_checksums: u64,
+}
+
+/// Create a strict `UbxFrameIter` over contiguous UBX frames (fails on any sync,
+/// truncation, or checksum error).
+@inline(always)
+pub fn UbxFrameIter.strict(data: [u8]) -> UbxFrameIter {
+    UbxFrameIter {
+        data,
+        pos: 0u64,
+        mode: .Strict,
+        max_payload_len: 0xFFFFu16,
+        skipped: 0u64,
+        bad_checksums: 0u64,
+    }
+}
+
+/// Create a stream-resync `UbxFrameIter` that skips interleaved NMEA/RTCM/noise
+/// and recovers from false `0xB5 0x62` sync markers or corrupted frames.
+@inline(always)
+pub fn UbxFrameIter.resync(data: [u8]) -> UbxFrameIter {
+    UbxFrameIter {
+        data,
+        pos: 0u64,
+        mode: .Resync,
+        max_payload_len: DEFAULT_MAX_PAYLOAD_LEN,
+        skipped: 0u64,
+        bad_checksums: 0u64,
+    }
+}
+
+/// Create a stream-resync `UbxFrameIter` with a caller-specified maximum
+/// payload length guard (rejecting false syncs with implausible lengths).
+@inline(always)
+pub fn UbxFrameIter.resync_with_max_payload(data: [u8], max_payload_len: u16) -> UbxFrameIter {
+    UbxFrameIter {
+        data,
+        pos: 0u64,
+        mode: .Resync,
+        max_payload_len,
+        skipped: 0u64,
+        bad_checksums: 0u64,
+    }
+}
+
+/// Current byte offset in the input stream.
+@inline(always)
+pub fn UbxFrameIter.offset(it: UbxFrameIter) -> u64 {
+    it.pos
+}
+
+/// Remaining unconsumed tail of the input stream.
+@inline(always)
+pub fn UbxFrameIter.remaining(it: UbxFrameIter) -> [u8] {
+    it.data[it.pos..it.data.len()]
+}
+
+/// Number of non-UBX noise / false-sync bytes skipped in `Resync` mode.
+@inline(always)
+pub fn UbxFrameIter.skipped_bytes(it: UbxFrameIter) -> u64 {
+    it.skipped
+}
+
+/// Number of checksum-failing candidate frames discarded in `Resync` mode.
+@inline(always)
+pub fn UbxFrameIter.checksum_errors(it: UbxFrameIter) -> u64 {
+    it.bad_checksums
+}
+
+/// Advance to the next verified `UbxFrameView`.
+/// - In `Strict` mode, returns `.None` at exact EOF and fails on any framing or checksum error.
+/// - In `Resync` mode, never fails: skips noise, NMEA sentences, bad syncs, oversize false headers,
+///   and checksum-failing candidates until either a valid UBX frame is found or EOF is reached.
+pub fn UbxFrameIter.next(mut it: UbxFrameIter) -> Option<UbxFrameView> fails { UbxError } {
+    let n: u64 = it.data.len()
+    match it.mode {
+        .Strict => {
+            if it.pos >= n {
+                return .None
+            }
+            let (frame, consumed): (UbxFrameView, u64) = UbxFrameView.parse(it.data[it.pos..n])?
+            it.pos += consumed
+            .Some(frame)
+        }
+        .Resync => {
+            let max_plen: u64 = it.max_payload_len.to_u64()
+            while it.pos < n {
+                let sync_pos: u64 = std.bytes.find_byte(it.data, it.pos, n, UBX_SYNC_1)
+                if sync_pos >= n {
+                    it.skipped += n - it.pos
+                    it.pos = n
+                    return .None
+                }
+                if sync_pos > it.pos {
+                    it.skipped += sync_pos - it.pos
+                    it.pos = sync_pos
+                }
+                // Need at least header + checksum (8 bytes) for a complete frame.
+                if n - it.pos < UBX_OVERHEAD {
+                    it.skipped += n - it.pos
+                    it.pos = n
+                    return .None
+                }
+                if it.data[it.pos + 1u64] != UBX_SYNC_2 {
+                    it.pos += 1u64
+                    it.skipped += 1u64
+                    continue
+                }
+                let plen: u64 = std.bytes.load_u16_le(it.data, it.pos + 4u64).to_u64()
+                if plen > max_plen {
+                    it.pos += 2u64
+                    it.skipped += 2u64
+                    continue
+                }
+                let total: u64 = UBX_OVERHEAD + plen
+                if total > n - it.pos {
+                    // Candidate header's length exceeds remaining bytes: could be a false sync inside
+                    // noise, or a truncated frame at EOF; advance past sync pair to check for later
+                    // real frames before EOF.
+                    it.pos += 2u64
+                    it.skipped += 2u64
+                    continue
+                }
+                let start: u64 = it.pos
+                let ck_off: u64 = start + UBX_HEADER_LEN + plen
+                let (calc_a, calc_b): (u8, u8) = fletcher8(it.data[start + 2u64..ck_off])
+                let wire_a: u8 = it.data[ck_off]
+                let wire_b: u8 = it.data[ck_off + 1u64]
+                if calc_a != wire_a || calc_b != wire_b {
+                    it.bad_checksums += 1u64
+                    it.pos += 2u64
+                    it.skipped += 2u64
+                    continue
+                }
+                let frame: UbxFrameView = UbxFrameView {
+                    msg_class: it.data[start + 2u64],
+                    msg_id: it.data[start + 3u64],
+                    payload: it.data[start + UBX_HEADER_LEN..ck_off],
+                    ck_a: wire_a,
+                    ck_b: wire_b,
+                    raw: it.data[start..start + total],
+                }
+                it.pos = start + total
+                return .Some(frame)
+            }
+            .None
+        }
+    }
+}

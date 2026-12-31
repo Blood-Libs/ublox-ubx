@@ -1,0 +1,19 @@
+/// Pure Blood zero-allocation binary codec for the u-blox UBX GNSS/GPS
+/// protocol (u-blox 8 / M8 / M9 / F9P / M10, protocol versions 18–33+):
+/// RFC 1145 / u-blox Fletcher-8 framing & checksums, strict and stream-resync
+/// `UbxFrameIter` (skipping interleaved NMEA/RTCM/noise), `@derive(Copy)`
+/// zero-allocation typed views for NAV (`PosEcef`, `PosLlh`, `Status`, `Dop`,
+/// `Sol`, `Pvt`, `VelEcef`, `VelNed`, `HpPosEcef`, `HpPosLlh`, `TimeGps`,
+/// `TimeUtc`, `Clock`, `Sat` + `NavSatItemIter`, `RelPosNed` v0/v1), RXM
+/// (`Rawx` + `RxmRawxMeasIter`, `Rtcm`), ACK (`Ack`, `Nak`), CFG (`Rate`,
+/// `Msg`), MON (`Ver` + `MonVerExtIter`, `Hw`), and TIM (`Tp`, `Tm2`),
+/// unified `UbxPacketView`, single-pass zero-alloc `scan_ubx_summary`, and
+/// zero-alloc `SliceUbxWriter` plus growable `UbxWriter`.
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "ublox_ubx"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

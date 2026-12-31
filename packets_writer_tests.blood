@@ -1,0 +1,1097 @@
+/// Round-trip, semantic field, flag decoding, invalid-payload rejection, and
+/// upstream vector tests for all 25 typed UBX packet families across NAV, RXM,
+/// ACK, CFG, MON, and TIM plus `SliceUbxWriter`, `UbxWriter`, and
+/// `scan_ubx_summary`.
+namespace ublox_ubx
+
+test "nav_pos_ecef_roundtrip_and_scaled_meters" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_pos_ecef(NavPosEcefSpec {
+        itow: 382_450_100u32,
+        ecef_x_cm: 407_553_980i32,
+        ecef_y_cm: -93_173_512i32,
+        ecef_z_cm: 480_162_934i32,
+        p_acc_cm: 145u32,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .NavPosEcef(p) => {
+            assert p.itow() == 382_450_100u32
+            assert p.ecef_x_cm() == 407_553_980i32
+            assert p.ecef_y_cm() == -93_173_512i32
+            assert p.ecef_z_cm() == 480_162_934i32
+            assert p.p_acc_cm() == 145u32
+            assert p.raw_bytes().len() == 20u64
+            assert p.p_acc_m() > 1.44f64 && p.p_acc_m() < 1.46f64
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_pos_llh_roundtrip_signed_coordinates" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_pos_llh(NavPosLlhSpec {
+        itow: 100_200_300u32,
+        lon_raw: -466_333_094i32, // -46.6333094 deg (Sao Paulo)
+        lat_raw: -235_505_199i32, // -23.5505199 deg
+        height_mm: 760_120i32,
+        height_msl_mm: 762_500i32,
+        h_acc_mm: 14u32,
+        v_acc_mm: 22u32,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .NavPosLlh(p) => {
+            assert p.itow() == 100_200_300u32
+            assert p.lon_raw() == -466_333_094i32
+            assert p.lat_raw() == -235_505_199i32
+            assert p.height_mm() == 760_120i32
+            assert p.height_msl_mm() == 762_500i32
+            assert p.h_acc_mm() == 14u32 && p.v_acc_mm() == 22u32
+            assert p.lon_deg() < -46.63f64 && p.lat_deg() < -23.55f64
+            assert p.height_msl_m() > 762.4f64
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_status_roundtrip_and_flags" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_status(NavStatusSpec {
+        itow: 55_000u32,
+        fix_type_raw: 3u8,
+        flags_raw: 0x0Fu8,
+        fix_stat_raw: 0x81u8, // map_matching=2 (Used), pr_prr=true
+        flags2_raw: 0x01u8,   // psmState=1 (Tracking)
+        ttff_ms: 1_850u32,
+        uptime_ms: 900_000u32,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .NavStatus(s) => {
+            assert s.itow() == 55_000u32
+            assert s.fix_type() == .Fix3D && s.fix_type_raw() == 3u8
+            assert s.gps_fix_ok() && s.diff_soln() && s.wkn_set() && s.tow_set()
+            assert s.has_pr_prr_correction() && s.map_matching_raw() == 2u8
+            assert s.psm_state_raw() == 1u8
+            assert s.ttff_ms() == 1_850u32 && s.uptime_ms() == 900_000u32
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_dop_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_dop(NavDopSpec {
+        itow: 200_000u32,
+        gdop_raw: 185u16,
+        pdop_raw: 162u16,
+        tdop_raw: 91u16,
+        vdop_raw: 134u16,
+        hdop_raw: 88u16,
+        ndop_raw: 64u16,
+        edop_raw: 61u16,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .NavDop(d) => {
+            assert d.itow() == 200_000u32
+            assert d.gdop_raw() == 185u16 && d.pdop_raw() == 162u16
+            assert d.tdop_raw() == 91u16 && d.vdop_raw() == 134u16
+            assert d.hdop_raw() == 88u16 && d.ndop_raw() == 64u16 && d.edop_raw() == 61u16
+            assert d.gdop() > 1.84f64 && d.hdop() < 0.89f64
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_sol_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_sol(NavSolSpec {
+        itow: 300_100u32,
+        ftow_ns: -245_100i32,
+        week: 2345i16,
+        fix_type_raw: 3u8,
+        flags_raw: 0x0Fu8,
+        ecef_x_cm: 123_456_789i32,
+        ecef_y_cm: -456_789_012i32,
+        ecef_z_cm: 333_222_111i32,
+        p_acc_cm: 12u32,
+        ecef_vx_cms: -450i32,
+        ecef_vy_cms: 1_230i32,
+        ecef_vz_cms: -15i32,
+        s_acc_cms: 4u32,
+        pdop_raw: 112u16,
+        num_sv: 21u8,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .NavSol(s) => {
+            assert s.itow() == 300_100u32 && s.ftow_ns() == -245_100i32 && s.week() == 2345i16
+            assert s.fix_type() == .Fix3D && s.gps_fix_ok() && s.diff_soln()
+            assert s.ecef_x_cm() == 123_456_789i32 && s.ecef_y_cm() == -456_789_012i32 && s.ecef_z_cm() == 333_222_111i32
+            assert s.p_acc_cm() == 12u32 && s.ecef_vx_cms() == -450i32 && s.ecef_vy_cms() == 1_230i32 && s.ecef_vz_cms() == -15i32
+            assert s.s_acc_cms() == 4u32 && s.pdop_raw() == 112u16 && s.num_sv() == 21u8
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_pvt_full_92_byte_roundtrip_and_rtk_fixed_flags" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_pvt(NavPvtSpec {
+        itow: 412_345_600u32,
+        year: 2026u16,
+        month: 12u8,
+        day: 31u8,
+        hour: 14u8,
+        min: 22u8,
+        sec: 58u8,
+        valid_raw: 0x0Fu8,
+        time_accuracy_ns: 18u32,
+        nanosec: -125_000i32,
+        fix_type_raw: 3u8,
+        flags_raw: 0xA3u8, // gpsFixOk + diffSoln + headVehValid + carrSoln=Fixed (2 << 6 = 0x80)
+        flags2_raw: 0xE0u8,
+        num_satellites: 24u8,
+        lon_raw: -1_224_194_155i32,
+        lat_raw: 377_749_295i32,
+        height_mm: 52_400i32,
+        height_msl_mm: 83_100i32,
+        h_acc_mm: 11u32,
+        v_acc_mm: 16u32,
+        vel_north_mms: 4_520i32,
+        vel_east_mms: -1_230i32,
+        vel_down_mms: 85i32,
+        g_speed_mms: 4_684i32,
+        head_mot_raw: 34_478_000i32,
+        s_acc_mms: 19u32,
+        head_acc_raw: 120_000u32,
+        pdop_raw: 98u16,
+        flags3_raw: 0x00u8,
+        head_veh_raw: 34_480_100i32,
+        mag_dec_raw: -1_315i16,
+        mag_acc_raw: 42u16,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    assert f.payload_len() == 92u16
+    match f.decode()? {
+        .NavPvt(p) => {
+            assert p.itow() == 412_345_600u32
+            assert p.year() == 2026u16 && p.month() == 12u8 && p.day() == 31u8
+            assert p.hour() == 14u8 && p.min() == 22u8 && p.sec() == 58u8
+            assert p.valid_date() && p.valid_time() && p.fully_resolved() && p.valid_mag()
+            assert p.time_accuracy_ns() == 18u32 && p.nanosec() == -125_000i32
+            assert p.fix_type() == .Fix3D
+            assert p.gps_fix_ok() && p.diff_soln() && p.head_veh_valid()
+            assert p.carr_soln() == .Fixed
+            assert p.confirmed_avai() && p.confirmed_date() && p.confirmed_time()
+            assert p.num_satellites() == 24u8
+            assert p.lon_raw() == -1_224_194_155i32 && p.lat_raw() == 377_749_295i32
+            assert p.height_mm() == 52_400i32 && p.height_msl_mm() == 83_100i32
+            assert p.h_acc_mm() == 11u32 && p.v_acc_mm() == 16u32
+            assert p.vel_north_mms() == 4_520i32 && p.vel_east_mms() == -1_230i32 && p.vel_down_mms() == 85i32
+            assert p.g_speed_mms() == 4_684i32 && p.head_mot_raw() == 34_478_000i32
+            assert p.s_acc_mms() == 19u32 && p.head_acc_raw() == 120_000u32
+            assert p.pdop_raw() == 98u16 && !p.invalid_llh()
+            assert p.head_veh_raw() == 34_480_100i32
+            assert p.mag_dec_raw() == -1_315i16 && p.mag_acc_raw() == 42u16
+            assert p.g_speed_ms() > 4.68f64 && p.pdop() < 0.99f64
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_vel_ecef_and_nav_vel_ned_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_vel_ecef(NavVelEcefSpec {
+        itow: 88_100u32,
+        ecef_vx_cms: -210i32,
+        ecef_vy_cms: 530i32,
+        ecef_vz_cms: 12i32,
+        s_acc_cms: 3u32,
+    })?
+    w.write_nav_vel_ned(NavVelNedSpec {
+        itow: 88_100u32,
+        vel_north_cms: 1_450i32,
+        vel_east_cms: -620i32,
+        vel_down_cms: -35i32,
+        speed_3d_cms: 1_577u32,
+        g_speed_cms: 1_576u32,
+        heading_raw: 33_685_000i32,
+        s_acc_cms: 5u32,
+        c_acc_raw: 95_000u32,
+    })?
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    match f1.decode()? {
+        .NavVelEcef(v) => {
+            assert v.itow() == 88_100u32 && v.ecef_vx_cms() == -210i32 && v.ecef_vy_cms() == 530i32
+            assert v.ecef_vz_cms() == 12i32 && v.s_acc_cms() == 3u32
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .NavVelNed(v) => {
+            assert v.itow() == 88_100u32 && v.vel_north_cms() == 1_450i32 && v.vel_east_cms() == -620i32
+            assert v.vel_down_cms() == -35i32 && v.speed_3d_cms() == 1_577u32 && v.g_speed_cms() == 1_576u32
+            assert v.heading_raw() == 33_685_000i32 && v.s_acc_cms() == 5u32 && v.c_acc_raw() == 95_000u32
+            assert v.g_speed_ms() > 15.75f64
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_hp_pos_ecef_and_hp_pos_llh_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_hp_pos_ecef(NavHpPosEcefSpec {
+        version: 0u8,
+        itow: 120_000u32,
+        ecef_x_cm: 400_000_000i32,
+        ecef_y_cm: -100_000_000i32,
+        ecef_z_cm: 480_000_000i32,
+        ecef_x_hp_01mm: -42i8,
+        ecef_y_hp_01mm: 77i8,
+        ecef_z_hp_01mm: -9i8,
+        flags_raw: 0u8,
+        p_acc_01mm: 140u32,
+    })?
+    w.write_nav_hp_pos_llh(NavHpPosLlhSpec {
+        version: 0u8,
+        flags_raw: 0u8,
+        itow: 120_000u32,
+        lon_raw: -466_333_094i32,
+        lat_raw: -235_505_199i32,
+        height_mm: 760_000i32,
+        height_msl_mm: 762_000i32,
+        lon_hp_raw: -35i8,
+        lat_hp_raw: 48i8,
+        height_hp_01mm: -4i8,
+        height_msl_hp_01mm: 7i8,
+        h_acc_01mm: 112u32,
+        v_acc_01mm: 185u32,
+    })?
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    match f1.decode()? {
+        .NavHpPosEcef(p) => {
+            assert p.version() == 0u8 && p.itow() == 120_000u32 && !p.invalid_ecef()
+            assert p.ecef_x_cm() == 400_000_000i32 && p.ecef_x_hp_01mm() == -42i8
+            assert p.ecef_y_hp_01mm() == 77i8 && p.ecef_z_hp_01mm() == -9i8 && p.p_acc_01mm() == 140u32
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .NavHpPosLlh(p) => {
+            assert p.version() == 0u8 && !p.invalid_llh() && p.itow() == 120_000u32
+            assert p.lon_hp_raw() == -35i8 && p.lat_hp_raw() == 48i8
+            assert p.height_hp_01mm() == -4i8 && p.height_msl_hp_01mm() == 7i8
+            assert p.h_acc_01mm() == 112u32 && p.v_acc_01mm() == 185u32
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_time_gps_utc_and_clock_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_time_gps(NavTimeGpsSpec {
+        itow: 500_000u32,
+        ftow_ns: 123_456i32,
+        week: 2350i16,
+        leap_s: 18i8,
+        valid_raw: 0x07u8,
+        t_acc_ns: 15u32,
+    })?
+    w.write_nav_time_utc(NavTimeUtcSpec {
+        itow: 500_000u32,
+        t_acc_ns: 20u32,
+        nanos: -88_120i32,
+        year: 2026u16,
+        month: 12u8,
+        day: 31u8,
+        hour: 23u8,
+        min: 59u8,
+        sec: 59u8,
+        valid_raw: 0x37u8, // USNO (3) + valid_tow/wkn/utc
+    })?
+    w.write_nav_clock(NavClockSpec {
+        itow: 500_000u32,
+        clk_bias_ns: -45_200i32,
+        clk_drift_nss: 320i32,
+        time_acc_ns: 17u32,
+        freq_acc_pss: 450u32,
+    })?
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    let .Some(f3) = it.next()? else { assert false; return }
+    match f1.decode()? {
+        .NavTimeGps(g) => {
+            assert g.itow() == 500_000u32 && g.ftow_ns() == 123_456i32 && g.week() == 2350i16
+            assert g.leap_s() == 18i8 && g.valid_tow() && g.valid_wkn() && g.valid_leap_s()
+            assert g.t_acc_ns() == 15u32
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .NavTimeUtc(u) => {
+            assert u.itow() == 500_000u32 && u.t_acc_ns() == 20u32 && u.nanos() == -88_120i32
+            assert u.year() == 2026u16 && u.month() == 12u8 && u.day() == 31u8
+            assert u.hour() == 23u8 && u.min() == 59u8 && u.sec() == 59u8
+            assert u.valid_tow() && u.valid_wkn() && u.valid_utc() && u.utc_standard_raw() == 3u8
+        }
+        _ => { assert false }
+    }
+    match f3.decode()? {
+        .NavClock(c) => {
+            assert c.itow() == 500_000u32 && c.clk_bias_ns() == -45_200i32 && c.clk_drift_nss() == 320i32
+            assert c.time_acc_ns() == 17u32 && c.freq_acc_pss() == 450u32
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_sat_repeated_blocks_and_flag_decoding" {
+    let items: [NavSatItemSpec; 3] = [
+        NavSatItemSpec {
+            gnss_id: 0u8, // GPS
+            sv_id: 12u8,
+            cno: 46u8,
+            elev: 62i8,
+            azim: 215i16,
+            pr_res: -14i16,
+            // quality=7 (CarrierLock), svUsed=1, health=1 (Healthy), diffCorr=1, orbit=1 (Ephemeris), eph=1, rtcm=1
+            flags: 7u32 | (1u32 << 3u32) | (1u32 << 4u32) | (1u32 << 6u32) | (1u32 << 8u32) | (1u32 << 11u32) | (1u32 << 17u32),
+        },
+        NavSatItemSpec {
+            gnss_id: 2u8, // Galileo
+            sv_id: 7u8,
+            cno: 39u8,
+            elev: 28i8,
+            azim: 94i16,
+            pr_res: 22i16,
+            flags: 4u32 | (1u32 << 3u32) | (1u32 << 4u32) | (2u32 << 8u32),
+        },
+        NavSatItemSpec {
+            gnss_id: 6u8, // GLONASS
+            sv_id: 19u8,
+            cno: 25u8,
+            elev: -5i8,
+            azim: 310i16,
+            pr_res: 110i16,
+            flags: 2u32 | (2u32 << 4u32), // SignalAcquired, Unhealthy
+        },
+    ]
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_sat(900_100u32, 1u8, items)?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    assert f.payload_len() == 44u16 // 8 + 3 * 12
+    match f.decode()? {
+        .NavSat(sat) => {
+            assert sat.itow() == 900_100u32 && sat.version() == 1u8
+            assert sat.num_svs() == 3u8 && sat.sv_count() == 3u64
+            let it: NavSatItemIter = sat.svs()
+            let .Some(s0) = it.next() else { assert false; return }
+            let .Some(s1) = it.next() else { assert false; return }
+            let .Some(s2) = it.next() else { assert false; return }
+            assert it.next().is_none()
+
+            assert s0.gnss_id() == .Gps && s0.sv_id() == 12u8 && s0.cno() == 46u8
+            assert s0.elev() == 62i8 && s0.azim() == 215i16 && s0.pr_res() == -14i16
+            assert s0.quality_ind() == .CarrierLock { level: 7u8 }
+            assert s0.sv_used() && s0.health() == .Healthy && s0.diff_corr()
+            assert s0.orbit_source() == .Ephemeris && s0.eph_avail() && s0.rtcm_corr()
+
+            assert s1.gnss_id() == .Galileo && s1.quality_ind() == .CodeLock && s1.orbit_source() == .Almanac
+            assert s2.gnss_id() == .Glonass && s2.elev() == -5i8 && !s2.sv_used() && s2.health() == .Unhealthy
+
+            let .Some(rand2) = sat.sv_at(2u64) else { assert false; return }
+            assert rand2.sv_id() == 19u8
+            assert sat.sv_at(3u64).is_none()
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_rel_pos_ned_v0_40b_and_v1_64b_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_rel_pos_ned_v0(NavRelPosNedV0Spec {
+        version: 0u8,
+        ref_station_id: 1024u16,
+        itow: 700_000u32,
+        rel_pos_n_cm: 12_500i32,
+        rel_pos_e_cm: -4_320i32,
+        rel_pos_d_cm: 85i32,
+        rel_pos_hp_n_01mm: 34i8,
+        rel_pos_hp_e_01mm: -19i8,
+        rel_pos_hp_d_01mm: 5i8,
+        acc_n_01mm: 110u32,
+        acc_e_01mm: 125u32,
+        acc_d_01mm: 210u32,
+        flags: 0x0000_0017u32, // fix_ok, diff_soln, valid, carr_soln=Fixed (2<<3=0x10)
+    })?
+    w.write_nav_rel_pos_ned_v1(NavRelPosNedV1Spec {
+        version: 1u8,
+        ref_station_id: 2048u16,
+        itow: 700_100u32,
+        rel_pos_n_cm: 12_505i32,
+        rel_pos_e_cm: -4_318i32,
+        rel_pos_d_cm: 84i32,
+        rel_pos_length_cm: 13_230i32,
+        rel_pos_heading_raw: 34_095_000i32,
+        rel_pos_hp_n_01mm: 11i8,
+        rel_pos_hp_e_01mm: -22i8,
+        rel_pos_hp_d_01mm: 3i8,
+        rel_pos_hp_length_01mm: 45i8,
+        acc_n_01mm: 95u32,
+        acc_e_01mm: 102u32,
+        acc_d_01mm: 180u32,
+        acc_length_01mm: 98u32,
+        acc_heading_raw: 15_000u32,
+        flags: 0x0000_0337u32, // + is_moving + heading_valid + normalized
+    })?
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f0) = it.next()? else { assert false; return }
+    let .Some(f1) = it.next()? else { assert false; return }
+    match f0.decode()? {
+        .NavRelPosNed(r0) => {
+            assert !r0.is_v1() && r0.version() == 0u8 && r0.ref_station_id() == 1024u16
+            assert r0.rel_pos_n_cm() == 12_500i32 && r0.rel_pos_hp_e_01mm() == -19i8
+            assert r0.rel_pos_length_cm().is_none() && r0.rel_pos_heading_raw().is_none()
+            assert r0.gnss_fix_ok() && r0.diff_soln() && r0.rel_pos_valid() && r0.carr_soln() == .Fixed
+        }
+        _ => { assert false }
+    }
+    match f1.decode()? {
+        .NavRelPosNed(r1) => {
+            assert r1.is_v1() && r1.version() == 1u8 && r1.ref_station_id() == 2048u16
+            assert r1.rel_pos_length_cm() == .Some(13_230i32)
+            assert r1.rel_pos_heading_raw() == .Some(34_095_000i32)
+            assert r1.rel_pos_hp_length_01mm() == .Some(45i8)
+            assert r1.acc_length_01mm() == .Some(98u32)
+            assert r1.acc_heading_raw() == .Some(15_000u32)
+            assert r1.is_moving() && r1.rel_pos_heading_valid() && r1.rel_pos_normalized()
+        }
+        _ => { assert false }
+    }
+}
+
+test "rxm_rawx_ieee754_multi_measurement_roundtrip" {
+    let header: RxmRawxHeaderSpec = RxmRawxHeaderSpec {
+        rcv_tow_bits: std.f64.to_bits(345_678.5f64),
+        week: 2348u16,
+        leap_s: 18i8,
+        rec_stat: 0x01u8,
+        version: 1u8,
+    }
+    let meas: [RxmRawxMeasSpec; 2] = [
+        RxmRawxMeasSpec {
+            pr_mes_bits: std.f64.to_bits(21_456_789.125f64),
+            cp_mes_bits: std.f64.to_bits(112_754_321.75f64),
+            do_mes_bits: std.f32.to_bits(-1_234.5f32),
+            gnss_id: 0u8,
+            sv_id: 5u8,
+            sig_id: 0u8,
+            freq_id: 0u8,
+            lock_time_ms: 45_200u16,
+            cno: 47u8,
+            pr_stdev: 2u8,
+            cp_stdev: 1u8,
+            do_stdev: 1u8,
+            trk_stat: 0x07u8,
+        },
+        RxmRawxMeasSpec {
+            pr_mes_bits: std.f64.to_bits(22_987_654.375f64),
+            cp_mes_bits: std.f64.to_bits(120_111_222.25f64),
+            do_mes_bits: std.f32.to_bits(892.25f32),
+            gnss_id: 2u8,
+            sv_id: 14u8,
+            sig_id: 0u8,
+            freq_id: 0u8,
+            lock_time_ms: 31_000u16,
+            cno: 41u8,
+            pr_stdev: 3u8,
+            cp_stdev: 2u8,
+            do_stdev: 2u8,
+            trk_stat: 0x03u8,
+        },
+    ]
+    let w: UbxWriter = UbxWriter.new()
+    w.write_rxm_rawx(header, meas)?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    assert f.payload_len() == 80u16 // 16 + 2 * 32
+    match f.decode()? {
+        .RxmRawx(r) => {
+            assert r.rcv_tow_bits() == std.f64.to_bits(345_678.5f64)
+            assert std.f64.to_bits(r.rcv_tow()) == std.f64.to_bits(345_678.5f64)
+            assert r.week() == 2348u16 && r.leap_s() == 18i8 && r.num_meas() == 2u8
+            assert r.leap_sec_valid() && !r.clk_reset() && r.version() == 1u8 && r.meas_count() == 2u64
+            let it: RxmRawxMeasIter = r.measurements()
+            let .Some(m0) = it.next() else { assert false; return }
+            let .Some(m1) = it.next() else { assert false; return }
+            assert it.next().is_none()
+            assert m0.pr_mes_bits() == std.f64.to_bits(21_456_789.125f64)
+            assert m0.cp_mes_bits() == std.f64.to_bits(112_754_321.75f64)
+            assert m0.do_mes_bits() == std.f32.to_bits(-1_234.5f32)
+            assert m0.gnss_id() == .Gps && m0.sv_id() == 5u8 && m0.lock_time_ms() == 45_200u16
+            assert m0.cno() == 47u8 && m0.pr_valid() && m0.cp_valid() && m0.half_cyc() && !m0.sub_half_cyc()
+            assert m1.gnss_id() == .Galileo && m1.sv_id() == 14u8 && m1.do_mes_bits() == std.f32.to_bits(892.25f32)
+            assert r.meas_at(1u64).is_some() && r.meas_at(2u64).is_none()
+        }
+        _ => { assert false }
+    }
+}
+
+test "rxm_rtcm_ack_and_cfg_roundtrip" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_rxm_rtcm(RxmRtcmSpec {
+        version: 2u8,
+        flags: 0x04u8, // crc_failed=false, msg_used=2 (Used)
+        sub_type: 0u16,
+        ref_station: 1234u16,
+        msg_type: 1077u16,
+    })?
+    w.write_ack_ack(CLASS_CFG, MSG_CFG_RATE)?
+    w.write_ack_nak(CLASS_CFG, MSG_CFG_MSG)?
+    w.write_cfg_rate(CfgRateSpec { meas_rate_ms: 100u16, nav_rate: 1u16, time_ref: 1u16 })?
+    w.write_cfg_msg_poll(CLASS_NAV, MSG_NAV_PVT)?
+    w.write_cfg_msg_single(CLASS_NAV, MSG_NAV_PVT, 1u8)?
+    w.write_cfg_msg_all(CLASS_NAV, MSG_NAV_SAT, [0u8, 1u8, 0u8, 2u8, 0u8, 0u8])?
+
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    let .Some(f3) = it.next()? else { assert false; return }
+    let .Some(f4) = it.next()? else { assert false; return }
+    let .Some(f5) = it.next()? else { assert false; return }
+    let .Some(f6) = it.next()? else { assert false; return }
+    let .Some(f7) = it.next()? else { assert false; return }
+    assert it.next()?.is_none()
+
+    match f1.decode()? {
+        .RxmRtcm(r) => {
+            assert r.version() == 2u8 && !r.crc_failed() && r.msg_used_raw() == 2u8
+            assert r.ref_station() == 1234u16 && r.msg_type() == 1077u16
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .AckAck(a) => { assert a.matches(CLASS_CFG, MSG_CFG_RATE) && a.ack_class() == CLASS_CFG }
+        _ => { assert false }
+    }
+    match f3.decode()? {
+        .AckNak(n) => { assert n.matches(CLASS_CFG, MSG_CFG_MSG) && n.nak_id() == MSG_CFG_MSG }
+        _ => { assert false }
+    }
+    match f4.decode()? {
+        .CfgRate(c) => {
+            assert c.meas_rate_ms() == 100u16 && c.nav_rate() == 1u16 && c.time_ref() == .Gps
+        }
+        _ => { assert false }
+    }
+    match f5.decode()? {
+        .CfgMsg(m) => { assert m.is_poll() && m.msg_class() == CLASS_NAV && m.msg_id() == MSG_NAV_PVT }
+        _ => { assert false }
+    }
+    match f6.decode()? {
+        .CfgMsg(m) => { assert m.is_single_port() && m.rate_current_port() == .Some(1u8) }
+        _ => { assert false }
+    }
+    match f7.decode()? {
+        .CfgMsg(m) => {
+            assert m.is_all_ports() && m.port_rate(1u64) == .Some(1u8) && m.port_rate(3u64) == .Some(2u8)
+            assert m.port_rate(6u64).is_none()
+        }
+        _ => { assert false }
+    }
+}
+
+test "mon_ver_upstream_rom_core_301_vector_and_roundtrip" {
+    // Exact payload bytes from ublox 0.10.0 src/ubx_packets/packets/mon_ver.rs test
+    let payload: [u8; 160] = [
+        82u8, 79u8, 77u8, 32u8, 67u8, 79u8, 82u8, 69u8, 32u8, 51u8, 46u8, 48u8, 49u8, 32u8, 40u8,
+        49u8, 48u8, 55u8, 56u8, 56u8, 56u8, 41u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        48u8, 48u8, 48u8, 56u8, 48u8, 48u8, 48u8, 48u8, 0u8, 0u8,
+        70u8, 87u8, 86u8, 69u8, 82u8, 61u8, 83u8, 80u8, 71u8, 32u8, 51u8, 46u8, 48u8, 49u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        80u8, 82u8, 79u8, 84u8, 86u8, 69u8, 82u8, 61u8, 49u8, 56u8, 46u8, 48u8, 48u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        71u8, 80u8, 83u8, 59u8, 71u8, 76u8, 79u8, 59u8, 71u8, 65u8, 76u8, 59u8, 66u8, 68u8, 83u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        83u8, 66u8, 65u8, 83u8, 59u8, 73u8, 77u8, 69u8, 83u8, 59u8, 81u8, 90u8, 83u8, 83u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    ]
+    let ver: MonVerView = MonVerView.parse(payload)?
+    assert std.bytes.to_str(ver.sw_version_bytes())? == "ROM CORE 3.01 (107888)"
+    assert std.bytes.to_str(ver.hw_version_bytes())? == "00080000"
+    assert ver.ext_slot_count() == 4u64
+    let it: MonVerExtIter = ver.extensions()
+    let .Some(e0) = it.next() else { assert false; return }
+    let .Some(e1) = it.next() else { assert false; return }
+    let .Some(e2) = it.next() else { assert false; return }
+    let .Some(e3) = it.next() else { assert false; return }
+    assert it.next().is_none()
+    assert std.bytes.to_str(e0)? == "FWVER=SPG 3.01"
+    assert std.bytes.to_str(e1)? == "PROTVER=18.00"
+    assert std.bytes.to_str(e2)? == "GPS;GLO;GAL;BDS"
+    assert std.bytes.to_str(e3)? == "SBAS;IMES;QZSS"
+
+    // Round-trip via UbxWriter produces identical payload bytes
+    let w: UbxWriter = UbxWriter.new()
+    let exts: [[u8]; 4] = [
+        b"FWVER=SPG 3.01",
+        b"PROTVER=18.00",
+        b"GPS;GLO;GAL;BDS",
+        b"SBAS;IMES;QZSS",
+    ]
+    w.write_mon_ver(b"ROM CORE 3.01 (107888)", b"00080000", exts)?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    assert f.payload == payload
+}
+
+test "mon_hw_tim_tp_and_tim_tm2_roundtrip" {
+    let vp_arr: [u8; 17] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8]
+    let w: UbxWriter = UbxWriter.new()
+    w.write_mon_hw(MonHwSpec {
+        pin_sel: 0x0001_000Fu32,
+        pin_bank: 0x0000_00F0u32,
+        pin_dir: 0x0000_000Au32,
+        pin_val: 0x0000_0005u32,
+        noise_per_ms: 97u16,
+        agc_cnt: 3_412u16,
+        a_status: 2u8, // Ok
+        a_power: 1u8,  // On
+        flags: 0x05u8, // rtc_calib=true, jamming_state=1 (Ok)
+        used_mask: 0x0001_FFFFu32,
+        vp: vp_arr,
+        jam_ind: 18u8,
+        pin_irq: 0x0000_0004u32,
+        pull_h: 0x0000_0010u32,
+        pull_l: 0x0000_0020u32,
+    })?
+    w.write_tim_tp(TimTpSpec {
+        tow_ms: 123_456_000u32,
+        tow_sub_ms: 0x4000_0000u32,
+        q_err_ps: -4_250i32,
+        week: 2351u16,
+        flags: 0x0Bu8, // utc base + utc avail + raim=2 (Active) + q_err_valid=true
+        ref_info: 0x30u8, // GPS + USNO
+    })?
+    w.write_tim_tm2(TimTm2Spec {
+        ch: 1u8,
+        flags: 0xEDu8, // running, falling, gnss timebase (1<<3), utc_avail, time_valid, rising
+        count: 42u16,
+        wn_r: 2351u16,
+        wn_f: 2351u16,
+        tow_ms_r: 123_456_100u32,
+        tow_sub_ms_r: 250_000u32,
+        tow_ms_f: 123_456_200u32,
+        tow_sub_ms_f: 750_000u32,
+        acc_est_ns: 15u32,
+    })?
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    let .Some(f3) = it.next()? else { assert false; return }
+    match f1.decode()? {
+        .MonHw(hw) => {
+            assert hw.pin_sel() == 0x0001_000Fu32 && hw.noise_per_ms() == 97u16 && hw.agc_cnt() == 3_412u16
+            assert hw.a_status() == .Ok && hw.a_power() == .On && hw.rtc_calib() && !hw.safe_boot()
+            assert hw.jamming_state() == .Ok && !hw.xtal_absent() && hw.jam_ind() == 18u8
+            assert hw.vp().len() == 17u64 && hw.vp()[16u64] == 16u8
+            assert hw.pull_h() == 0x0000_0010u32 && hw.pull_l() == 0x0000_0020u32
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .TimTp(tp) => {
+            assert tp.tow_ms() == 123_456_000u32 && tp.tow_sub_ms() == 0x4000_0000u32
+            assert tp.q_err_ps() == -4_250i32 && tp.week() == 2351u16
+            assert tp.is_utc_time_base() && tp.utc_available() && tp.raim_state_raw() == 2u8 && tp.q_err_valid()
+            assert tp.time_ref_gnss_raw() == 0u8 && tp.utc_standard_raw() == 3u8
+        }
+        _ => { assert false }
+    }
+    match f3.decode()? {
+        .TimTm2(tm) => {
+            assert tm.ch() == 1u8 && tm.is_running_mode() && !tm.is_stopped()
+            assert tm.new_falling_edge() && tm.new_rising_edge() && tm.time_base_raw() == 1u8
+            assert tm.utc_available() && tm.time_valid() && tm.count() == 42u16
+            assert tm.wn_r() == 2351u16 && tm.tow_ms_r() == 123_456_100u32 && tm.tow_sub_ms_r() == 250_000u32
+            assert tm.tow_ms_f() == 123_456_200u32 && tm.tow_sub_ms_f() == 750_000u32 && tm.acc_est_ns() == 15u32
+        }
+        _ => { assert false }
+    }
+}
+
+test "slice_writer_and_growable_writer_are_byte_identical" {
+    let gw: UbxWriter = UbxWriter.new()
+    let sw: SliceUbxWriter = SliceUbxWriter.new()
+    let out: [u8; 512] = [0u8; 512]
+
+    let pvt: NavPvtSpec = NavPvtSpec { itow: 10_000u32, num_satellites: 18u8, lon_raw: -466_000_000i32, lat_raw: -235_000_000i32 }
+    let sat_items: [NavSatItemSpec; 2] = [
+        NavSatItemSpec { gnss_id: 0u8, sv_id: 1u8, cno: 42u8 },
+        NavSatItemSpec { gnss_id: 2u8, sv_id: 9u8, cno: 38u8 },
+    ]
+    let exts: [[u8]; 1] = [b"PROTVER=27.31"]
+
+    gw.write_nav_pvt(pvt)?
+    gw.write_nav_sat(10_000u32, 1u8, sat_items)?
+    gw.write_mon_ver(b"EXT CORE 1.00", b"00190000", exts)?
+    gw.write_ack_ack(CLASS_CFG, MSG_CFG_RATE)?
+
+    sw.write_nav_pvt(mut out, pvt)?
+    sw.write_nav_sat(mut out, 10_000u32, 1u8, sat_items)?
+    sw.write_mon_ver(mut out, b"EXT CORE 1.00", b"00190000", exts)?
+    sw.write_ack_ack(mut out, CLASS_CFG, MSG_CFG_RATE)?
+
+    assert sw.written_len() == gw.len()
+    assert out[0u64..sw.written_len()] == gw.view_of()
+}
+
+test "slice_writer_reports_buffer_too_small" {
+    let sw: SliceUbxWriter = SliceUbxWriter.new()
+    let tiny: [u8; 8] = [0u8; 8]
+    let r: Result<(), UbxError> = try { sw.write_ack_ack(mut tiny, 0x06u8, 0x08u8)? }
+    match r {
+        .Err(.BufferTooSmall { needed, available }) => {
+            assert needed == 10u64 && available == 8u64
+        }
+        _ => { assert false }
+    }
+    assert sw.written_len() == 0u64
+}
+
+test "invalid_payload_lengths_and_bad_mon_ver_cstr_rejected" {
+    let bad_pvt: [u8; 91] = [0u8; 91]
+    assert (try { NavPvtView.parse(bad_pvt)? }).is_err()
+
+    let bad_sat: [u8; 19] = [0u8; 19] // 8 + 11 (not multiple of 12)
+    assert (try { NavSatView.parse(bad_sat)? }).is_err()
+
+    let bad_rawx: [u8; 30] = [0u8; 30] // 16 + 14 (not multiple of 32)
+    assert (try { RxmRawxView.parse(bad_rawx)? }).is_err()
+
+    let bad_rel: [u8; 48] = [0u8; 48] // neither 40 nor 64
+    assert (try { NavRelPosNedView.parse(bad_rel)? }).is_err()
+
+    let bad_cfg: [u8; 5] = [0u8; 5] // neither 2, 3 nor 8
+    assert (try { CfgMsgView.parse(bad_cfg)? }).is_err()
+
+    // MON-VER with missing NUL terminator in swVersion
+    let bad_mv: [u8; 40] = [0x41u8; 40]
+    match (try { MonVerView.parse(bad_mv)? }) {
+        .Err(.InvalidField { msg_class, msg_id, offset }) => {
+            assert msg_class == CLASS_MON && msg_id == MSG_MON_VER && offset == 0u64
+        }
+        _ => { assert false }
+    }
+}
+
+test "scan_ubx_summary_mixed_stream_counts_all_classes_and_noise" {
+    let stream: std.bytes.Bytes = std.bytes.Bytes.new()
+    stream.push_str("$$GNGGA,120000.00,,,,,0,00,99.99,,,,,,*56\r\n")
+
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_pvt(NavPvtSpec { itow: 1000u32, fix_type_raw: 3u8, num_satellites: 19u8 })?
+    w.write_nav_sat(1000u32, 1u8, [NavSatItemSpec {}, NavSatItemSpec {}, NavSatItemSpec {}])?
+    w.write_rxm_rawx(RxmRawxHeaderSpec {}, [RxmRawxMeasSpec {}, RxmRawxMeasSpec {}])?
+    w.write_ack_ack(CLASS_CFG, MSG_CFG_RATE)?
+    w.write_cfg_rate(CfgRateSpec {})?
+    w.write_mon_ver(b"SW", b"HW", [b"EXT1"])?
+    w.write_tim_tp(TimTpSpec {})?
+    w.write_raw_frame(0xEEu8, 0x01u8, [1u8, 2u8])?
+    stream.push_bytes(w.view_of())
+
+    let sum: UbxSummary = scan_ubx_summary(stream.view_of())
+    assert sum.total_frames == 8u64
+    assert sum.nav_frames == 2u64 && sum.rxm_frames == 1u64
+    assert sum.ack_frames == 1u64 && sum.cfg_frames == 1u64
+    assert sum.mon_frames == 1u64 && sum.tim_frames == 1u64
+    assert sum.unknown_frames == 1u64 && sum.malformed_known_frames == 0u64
+    assert sum.nav_pvt_count == 1u64 && sum.fix_3d_count == 1u64
+    assert sum.nav_sat_svs_total == 3u64 && sum.rxm_rawx_meas_total == 2u64
+    assert sum.max_num_sv == 19u8 && sum.last_itow == 1000u32
+    assert sum.skipped_bytes == 42u64 && sum.checksum_errors == 0u64
+
+    let strict_sum: UbxSummary = scan_ubx_summary_strict(w.view_of())?
+    assert strict_sum.total_frames == 8u64 && strict_sum.skipped_bytes == 0u64
+}
+
+test "domain_enum_roundtrips_and_reserved_values" {
+    assert GnssId.from_u8(0u8) == .Gps && GnssId.to_u8(.Gps) == 0u8
+    assert GnssId.from_u8(2u8) == .Galileo && GnssId.to_u8(.Galileo) == 2u8
+    assert GnssId.from_u8(6u8) == .Glonass && GnssId.to_u8(.Glonass) == 6u8
+    assert GnssId.from_u8(7u8) == .NavIc && GnssId.to_u8(.NavIc) == 7u8
+    assert GnssId.from_u8(99u8) == .Unknown { raw: 99u8 } && GnssId.to_u8(.Unknown { raw: 99u8 }) == 99u8
+
+    assert GnssFixType.from_u8(0u8) == .NoFix && GnssFixType.to_u8(.Fix3D) == 3u8
+    assert GnssFixType.from_u8(9u8) == .Reserved { raw: 9u8 }
+
+    assert TimeReference.from_u16(0u16) == .Utc && TimeReference.to_u16(.Galileo) == 4u16
+    assert TimeReference.from_u16(88u16) == .Unknown { raw: 88u16 }
+    assert AntennaStatus.from_u8(4u8) == .Open && AntennaPower.from_u8(0u8) == .Off
+    assert JammingState.from_bits(3u8) == .Critical
+}
+
+test "mon_ver_upstream_flash_m8l_250b_vector" {
+    // Exact 250-byte payload from ublox 0.10.0 src/ubx_packets/packets/mon_ver.rs
+    let payload: [u8; 250] = [
+        69u8, 88u8, 84u8, 32u8, 67u8, 79u8, 82u8, 69u8, 32u8, 51u8, 46u8, 48u8, 49u8, 32u8, 40u8, 100u8, 49u8, 56u8, 57u8, 102u8, 102u8, 41u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        48u8, 48u8, 48u8, 56u8, 48u8, 48u8, 48u8, 48u8, 0u8, 0u8,
+        82u8, 79u8, 77u8, 32u8, 66u8, 65u8, 83u8, 69u8, 32u8, 51u8, 46u8, 48u8, 49u8, 32u8, 40u8, 49u8, 48u8, 55u8, 56u8, 56u8, 56u8, 41u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        70u8, 87u8, 86u8, 69u8, 82u8, 61u8, 65u8, 68u8, 82u8, 32u8, 52u8, 46u8, 49u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        80u8, 82u8, 79u8, 84u8, 86u8, 69u8, 82u8, 61u8, 49u8, 57u8, 46u8, 49u8, 48u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        77u8, 79u8, 68u8, 61u8, 78u8, 69u8, 79u8, 45u8, 77u8, 56u8, 76u8, 45u8, 48u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        70u8, 73u8, 83u8, 61u8, 48u8, 120u8, 69u8, 70u8, 52u8, 48u8, 49u8, 53u8, 32u8, 40u8, 49u8, 48u8, 48u8, 49u8, 49u8, 49u8, 41u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        71u8, 80u8, 83u8, 59u8, 71u8, 76u8, 79u8, 59u8, 71u8, 65u8, 76u8, 59u8, 66u8, 68u8, 83u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        83u8, 66u8, 65u8, 83u8, 59u8, 73u8, 77u8, 69u8, 83u8, 59u8, 81u8, 90u8, 83u8, 83u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    ]
+    let ver: MonVerView = MonVerView.parse(payload)?
+    assert std.bytes.to_str(ver.sw_version_bytes())? == "EXT CORE 3.01 (d189ff)"
+    assert std.bytes.to_str(ver.hw_version_bytes())? == "00080000"
+    assert ver.ext_slot_count() == 7u64
+    let it: MonVerExtIter = ver.extensions()
+    let count: u64 = 0u64
+    loop {
+        let .Some(ext) = it.next() else { break }
+        if count == 3u64 {
+            assert std.bytes.to_str(ext)? == "MOD=NEO-M8L-0"
+        }
+        count += 1u64
+    }
+    assert count == 7u64
+}
+
+test "mon_ver_no_extensions_40b_and_invalid_utf8_rejected" {
+    let w: UbxWriter = UbxWriter.new()
+    let no_ext: [[u8]; 0] = []
+    w.write_mon_ver(b"ROM 1.0", b"HW01", no_ext)?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .MonVer(mv) => {
+            assert mv.ext_slot_count() == 0u64
+            let eit: MonVerExtIter = mv.extensions()
+            assert eit.next().is_none()
+            assert mv.sw_version_raw().len() == 30u64 && mv.hw_version_raw().len() == 10u64
+        }
+        _ => { assert false }
+    }
+
+    // Invalid UTF-8 inside hwVersion (offset 30)
+    let bad: [u8; 40] = [0u8; 40]
+    bad[0u64] = 0x41u8
+    bad[30u64] = 0xFFu8
+    bad[31u64] = 0xFEu8
+    match (try { MonVerView.parse(bad)? }) {
+        .Err(.InvalidField { offset, .. }) => { assert offset == 30u64 }
+        _ => { assert false }
+    }
+}
+
+test "nav_pvt_carrier_solution_variants_and_invalid_llh" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_pvt(NavPvtSpec { flags_raw: 0x01u8, flags3_raw: 0x01u8 })? // carrSoln=None, invalidLlh=true
+    w.write_nav_pvt(NavPvtSpec { flags_raw: 0x43u8, flags3_raw: 0x00u8 })? // carrSoln=Float (1<<6)
+    w.write_nav_pvt(NavPvtSpec { flags_raw: 0x83u8, flags3_raw: 0x00u8 })? // carrSoln=Fixed (2<<6)
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f0) = it.next()? else { assert false; return }
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    match f0.decode()? {
+        .NavPvt(p) => { assert p.carr_soln() == .None && p.invalid_llh() }
+        _ => { assert false }
+    }
+    match f1.decode()? {
+        .NavPvt(p) => { assert p.carr_soln() == .Float && !p.invalid_llh() }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .NavPvt(p) => { assert p.carr_soln() == .Fixed }
+        _ => { assert false }
+    }
+}
+
+test "nav_sat_empty_sv_list_and_all_correction_flag_bits" {
+    let w: UbxWriter = UbxWriter.new()
+    let empty: [NavSatItemSpec; 0] = []
+    w.write_nav_sat(1000u32, 1u8, empty)?
+    let all_corr_flags: u32 = 5u32
+        | (1u32 << 3u32)  // svUsed
+        | (1u32 << 4u32)  // Healthy
+        | (1u32 << 6u32)  // diffCorr
+        | (1u32 << 7u32)  // smoothed
+        | (3u32 << 8u32)  // AssistNowOffline
+        | (1u32 << 11u32) // ephAvail
+        | (1u32 << 12u32) // almAvail
+        | (1u32 << 16u32) // sbasCorr
+        | (1u32 << 17u32) // rtcmCorr
+        | (1u32 << 18u32) // slasCorr
+        | (1u32 << 19u32) // spartnCorr
+        | (1u32 << 20u32) // prCorr
+        | (1u32 << 21u32) // crCorr
+        | (1u32 << 22u32) // doCorr
+    w.write_nav_sat(2000u32, 1u8, [NavSatItemSpec { flags: all_corr_flags }])?
+
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f0) = it.next()? else { assert false; return }
+    let .Some(f1) = it.next()? else { assert false; return }
+    match f0.decode()? {
+        .NavSat(s) => {
+            assert s.sv_count() == 0u64
+            let sit: NavSatItemIter = s.svs()
+            assert sit.next().is_none()
+        }
+        _ => { assert false }
+    }
+    match f1.decode()? {
+        .NavSat(s) => {
+            let .Some(sv) = s.sv_at(0u64) else { assert false; return }
+            assert sv.quality_ind() == .CarrierLock { level: 5u8 }
+            assert sv.smoothed() && sv.alm_avail() && sv.orbit_source() == .AssistNowOffline
+            assert sv.sbas_corr() && sv.rtcm_corr() && sv.slas_corr() && sv.spartn_corr()
+            assert sv.pr_corr() && sv.cr_corr() && sv.do_corr()
+        }
+        _ => { assert false }
+    }
+}
+
+test "rxm_rawx_zero_measurements_and_clk_reset_flags" {
+    let w: UbxWriter = UbxWriter.new()
+    let empty: [RxmRawxMeasSpec; 0] = []
+    w.write_rxm_rawx(RxmRawxHeaderSpec {
+        rcv_tow_bits: std.f64.to_bits(0.0f64),
+        week: 2350u16,
+        leap_s: 18i8,
+        rec_stat: 0x03u8,
+        version: 1u8,
+    }, empty)?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .RxmRawx(r) => {
+            assert r.meas_count() == 0u64 && r.num_meas() == 0u8
+            assert r.leap_sec_valid() && r.clk_reset()
+            let mit: RxmRawxMeasIter = r.measurements()
+            assert mit.next().is_none()
+        }
+        _ => { assert false }
+    }
+}
+
+test "rxm_rtcm_crc_failed_and_unused_flags" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_rxm_rtcm(RxmRtcmSpec {
+        version: 2u8,
+        flags: 0x03u8, // crc_failed=true, msg_used=1 (Not used)
+        sub_type: 12u16,
+        ref_station: 4095u16,
+        msg_type: 4072u16,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .RxmRtcm(r) => {
+            assert r.crc_failed() && r.msg_used_raw() == 1u8
+            assert r.sub_type() == 12u16 && r.ref_station() == 4095u16 && r.msg_type() == 4072u16
+        }
+        _ => { assert false }
+    }
+}
+
+test "tim_tp_and_tim_tm2_edge_flags" {
+    let w: UbxWriter = UbxWriter.new()
+    // q_err_valid is bit 4 == 0; setting bit 4 (0x10) makes q_err_valid() == false
+    w.write_tim_tp(TimTpSpec { flags: 0x14u8, ref_info: 0x61u8 })?
+    w.write_tim_tm2(TimTm2Spec { flags: 0x12u8 })? // single mode, stopped, time_base=2 (UTC)
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    match f1.decode()? {
+        .TimTp(tp) => {
+            assert !tp.is_utc_time_base() && !tp.utc_available()
+            assert tp.raim_state_raw() == 1u8 && !tp.q_err_valid()
+            assert tp.time_ref_gnss_raw() == 1u8 && tp.utc_standard_raw() == 6u8
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .TimTm2(tm) => {
+            assert !tm.is_running_mode() && tm.is_stopped() && tm.time_base_raw() == 2u8
+            assert !tm.new_falling_edge() && !tm.new_rising_edge() && !tm.time_valid()
+        }
+        _ => { assert false }
+    }
+}
+
+test "mon_hw_safeboot_xtal_absent_and_critical_jamming" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_mon_hw(MonHwSpec {
+        a_status: 3u8, // Short
+        a_power: 0u8,  // Off
+        flags: 0x1Eu8, // safe_boot=1, jamming=3 (Critical), xtal_absent=1
+        jam_ind: 255u8,
+    })?
+    let f: UbxFrameView = UbxFrameView.parse_exact(w.view_of())?
+    match f.decode()? {
+        .MonHw(hw) => {
+            assert hw.a_status() == .Short && hw.a_power() == .Off
+            assert !hw.rtc_calib() && hw.safe_boot() && hw.xtal_absent()
+            assert hw.jamming_state() == .Critical && hw.jam_ind() == 255u8
+        }
+        _ => { assert false }
+    }
+}
+
+test "nav_hp_pos_high_precision_combined_values_and_invalid_flags" {
+    let w: UbxWriter = UbxWriter.new()
+    w.write_nav_hp_pos_ecef(NavHpPosEcefSpec {
+        ecef_x_cm: 100_000i32,
+        ecef_y_cm: -200_000i32,
+        ecef_z_cm: 300_000i32,
+        ecef_x_hp_01mm: 50i8,
+        ecef_y_hp_01mm: -50i8,
+        ecef_z_hp_01mm: 25i8,
+        flags_raw: 0x01u8,
+    })?
+    w.write_nav_hp_pos_llh(NavHpPosLlhSpec {
+        flags_raw: 0x01u8,
+        lon_raw: 100_000_000i32,
+        lat_raw: -50_000_000i32,
+        height_msl_mm: 10_000i32,
+        lon_hp_raw: 50i8,
+        lat_hp_raw: -50i8,
+        height_msl_hp_01mm: 5i8,
+    })?
+    let it: UbxFrameIter = UbxFrameIter.strict(w.view_of())
+    let .Some(f1) = it.next()? else { assert false; return }
+    let .Some(f2) = it.next()? else { assert false; return }
+    match f1.decode()? {
+        .NavHpPosEcef(p) => {
+            assert p.invalid_ecef()
+            assert p.ecef_x_m() > 1000.004f64 && p.ecef_y_m() < -2000.004f64 && p.ecef_z_m() > 3000.002f64
+        }
+        _ => { assert false }
+    }
+    match f2.decode()? {
+        .NavHpPosLlh(p) => {
+            assert p.invalid_llh()
+            assert p.lon_deg() > 10.0f64 && p.lat_deg() < -5.0f64 && p.height_msl_m() > 10.0004f64
+        }
+        _ => { assert false }
+    }
+}
+
+test "slice_writer_reset_and_poll_request" {
+    let sw: SliceUbxWriter = SliceUbxWriter.new()
+    let out: [u8; 32] = [0u8; 32]
+    sw.write_ack_ack(mut out, CLASS_CFG, MSG_CFG_RATE)?
+    assert sw.written_len() == 10u64
+    sw.reset()
+    assert sw.written_len() == 0u64
+    sw.write_poll_request(mut out, CLASS_MON, MSG_MON_VER)?
+    assert sw.written_len() == 8u64
+    let f: UbxFrameView = UbxFrameView.parse_exact(out[0u64..8u64])?
+    assert f.msg_class == CLASS_MON && f.msg_id == MSG_MON_VER && f.payload_len() == 0u16
+}
