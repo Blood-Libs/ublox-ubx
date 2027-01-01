@@ -1,0 +1,26 @@
+# ublox-ubx (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep u-blox UBX binary GNSS/GPS navigation protocol codec: Fletcher-8, SIMD resync stream iterator, 25 typed Copy views (NAV-PVT/SAT/RXM-RAWX/MON-VER/TIM) & zero-alloc writers
+
+- Version: v0.1.0
+- Package name: ublox_ubx
+- Install: `blood pkg add github:Blood-Libs/ublox-ubx@v0.1.0 --name ublox_ubx`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Wire & Network Protocols
+- Repository: https://github.com/Blood-Libs/ublox-ubx
+- Docs: https://blood-libs.github.io/ublox-ubx/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 0.124 ms vs Rust 0.159 ms (1.28x Rust/Blood)
+- WASM32: Blood 0.146 ms vs Rust 0.210 ms
+- Native ELF: Blood 147.8 KiB vs Rust 327.2 KiB (-55%)
+- Peak RSS: Blood 1856 KiB vs Rust 2240 KiB (-17%)
+
+## Modules (5 source files, 5559 LOC, 4 pub fn)
+- `error.blood` (491 LOC, 0 pub fn, 86 pub types)
+- `frame.blood` (392 LOC, 2 pub fn, 5 pub types)
+- `packets_nav.blood` (830 LOC, 0 pub fn, 17 pub types)
+- `packets_other.blood` (788 LOC, 2 pub fn, 15 pub types)
+- `writer.blood` (1345 LOC, 0 pub fn, 25 pub types)
