@@ -24,3 +24,6 @@
 - `packets_nav.blood` (830 LOC, 0 pub fn, 17 pub types)
 - `packets_other.blood` (788 LOC, 2 pub fn, 15 pub types)
 - `writer.blood` (1345 LOC, 0 pub fn, 25 pub types)
+
+## Funding & Maintenance
+Blood-Libs is maintained and sponsored by Nerd Ofertas (https://nerdofertas.com/sobre, https://nerdofertas.com/).
